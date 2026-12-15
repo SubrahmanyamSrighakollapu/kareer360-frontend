@@ -1,3 +1,16 @@
-import type { Metadata } from "next";import "./globals.css";
-export const metadata:Metadata={title:"Kareer360 | Psychometric Assessment",description:"Explore learning preferences, interests and possible career directions."};
-export default function RootLayout({children}:{children:React.ReactNode}){return <html lang="en"><body>{children}</body></html>}
+import type { Metadata } from "next";
+import "./globals.css";
+
+export const metadata: Metadata = {
+  title: "Disha360 | Discover. Decide. Direct.",
+  description:
+    "Psychometric career discovery, family learning profiles, and certified 1:1 career counselling.",
+};
+
+export default function RootLayout({ children }: { children: React.ReactNode }) {
+  return (
+    <html lang="en">
+      <body className="antialiased selection:bg-teal-500/20 selection:text-slate-900">{children}</body>
+    </html>
+  );
+}
