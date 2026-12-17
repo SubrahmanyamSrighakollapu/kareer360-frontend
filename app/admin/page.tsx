@@ -46,8 +46,21 @@ interface AdminDashboardData {
     kycStatus: string;
     onboardingStatus: string;
     averageRating: number;
+    categoryIds: string[];
   }[];
-  tests: { id: string; title: string; category: string; pricePaise: number; questionCount: number; active: boolean }[];
+  categories: { id: string; slug: string; name: string; description: string; active: boolean }[];
+  referralTransactions: {
+    id: string;
+    referrerUserId: string;
+    referredUserId: string;
+    orderNumber: string;
+    transactionNumber: number;
+    commissionPct: number;
+    commissionPaise: number;
+    status: string;
+    createdAt: string;
+  }[];
+  tests: { id: string; title: string; category: string; categoryIds: string[]; pricePaise: number; questionCount: number; active: boolean }[];
   coupons: { id: string; code: string; discountType: string; value: number; usedCount: number; active: boolean }[];
   courses: { id: string; title: string; audience: string; category: string; isMandatory: boolean; pricePaise: number }[];
   payouts: { id: string; userId: string; amountPaise: number; tdsPaise: number; netPaise: number; status: string; destination: string }[];
@@ -60,6 +73,8 @@ interface AdminDashboardData {
     minimumPayoutPaise: number;
     tdsRatePercent: number;
     maxProfilesPerAccount: number;
+    slotHoldMinutes?: number;
+    referralSlabs?: { transactionFrom: number; percent: number }[];
   };
   auditLogs: { id: string; actorName?: string; action: string; entityType: string; entityId: string; createdAt: string }[];
 }
@@ -84,6 +99,7 @@ export default function AdminPortalPage() {
     pricePaise: 0,
   });
   const [ruleForm, setRuleForm] = useState({ scope: "GLOBAL", targetKey: "", percent: 22, escalationSplit: 35 });
+  const [catForm, setCatForm] = useState({ name: "", description: "" });
   const [settingsDraft, setSettingsDraft] = useState<AdminDashboardData["settings"] | null>(null);
 
   const load = useCallback(async () => {
@@ -205,6 +221,35 @@ export default function AdminPortalPage() {
       body: JSON.stringify(settingsDraft),
     });
     notify("ok", "Global Disha360 settings saved.");
+    await load();
+  }
+
+  async function createCategory(e: React.FormEvent) {
+    e.preventDefault();
+    await apiFetch("/api/admin/categories", { method: "POST", body: JSON.stringify(catForm) });
+    setCatForm({ name: "", description: "" });
+    notify("ok", "Category created.");
+    await load();
+  }
+
+  async function toggleCategoryActive(id: string, active: boolean) {
+    await apiFetch(`/api/admin/categories/${id}`, { method: "PATCH", body: JSON.stringify({ active }) });
+    await load();
+  }
+
+  async function toggleCounsellorCategory(cns: AdminDashboardData["counsellors"][number], catId: string) {
+    const next = cns.categoryIds.includes(catId)
+      ? cns.categoryIds.filter((id) => id !== catId)
+      : [...cns.categoryIds, catId];
+    await updateCounsellor(cns.id, { categoryIds: next });
+  }
+
+  async function toggleTestCategory(test: AdminDashboardData["tests"][number], catId: string) {
+    const next = test.categoryIds.includes(catId)
+      ? test.categoryIds.filter((id) => id !== catId)
+      : [...test.categoryIds, catId];
+    await apiFetch(`/api/admin/tests/${test.id}`, { method: "PATCH", body: JSON.stringify({ categoryIds: next }) });
+    notify("ok", "Assessment category mapping updated.");
     await load();
   }
 
@@ -367,6 +412,82 @@ export default function AdminPortalPage() {
               </div>
             </div>
           </div>
+
+          {/* Dynamic Referral Commission Slabs & Transactions (Requirement 9) */}
+          <div className="grid gap-6 lg:grid-cols-2">
+            <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-3">
+              <h3 className="text-base font-bold text-slate-900">Dynamic Referral Commission Slabs</h3>
+              <p className="text-xs text-slate-500">Step-down commission per referred user transaction until fixed floor percentage.</p>
+              <div className="space-y-2">
+                {(settingsDraft?.referralSlabs || []).map((slab, idx) => (
+                  <div key={idx} className="flex items-center gap-3 text-xs">
+                    <span className="w-36 font-semibold text-slate-700">
+                      {idx === (settingsDraft?.referralSlabs?.length || 1) - 1
+                        ? `Tx #${slab.transactionFrom}+ (Fixed Floor)`
+                        : `Transaction #${slab.transactionFrom}`}
+                    </span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={80}
+                      value={slab.percent}
+                      onChange={(e) => {
+                        if (!settingsDraft) return;
+                        const next = [...(settingsDraft.referralSlabs || [])];
+                        next[idx] = { ...next[idx], percent: Number(e.target.value) };
+                        setSettingsDraft({ ...settingsDraft, referralSlabs: next });
+                      }}
+                      className="w-24 rounded-xl border border-slate-300 px-3 py-1.5 font-bold"
+                    />
+                    <span>%</span>
+                  </div>
+                ))}
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!settingsDraft) return;
+                    const current = settingsDraft.referralSlabs || [];
+                    const nextTx = current.length ? current[current.length - 1].transactionFrom + 1 : 1;
+                    setSettingsDraft({
+                      ...settingsDraft,
+                      referralSlabs: [...current, { transactionFrom: nextTx, percent: 10 }],
+                    });
+                  }}
+                  className="rounded-xl border border-slate-300 px-3 py-2 text-xs font-bold text-slate-700"
+                >
+                  + Add Slab
+                </button>
+                <button
+                  type="button"
+                  onClick={saveSettings}
+                  className="rounded-xl bg-teal-600 px-4 py-2 text-xs font-bold text-white"
+                >
+                  Save Referral Slabs
+                </button>
+              </div>
+            </div>
+
+            <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+              <h3 className="text-base font-bold text-slate-900">Referral Commission Ledger</h3>
+              <div className="mt-3 space-y-2 text-xs max-h-60 overflow-y-auto">
+                {data.referralTransactions.length === 0 ? (
+                  <p className="text-slate-400">No referral transactions recorded yet.</p>
+                ) : (
+                  data.referralTransactions.map((rt) => (
+                    <div key={rt.id} className="flex items-center justify-between rounded-xl bg-slate-50 px-3 py-2">
+                      <div>
+                        <span className="font-bold text-slate-900">{rt.orderNumber}</span>
+                        <span className="ml-2 text-slate-500">Tx #{rt.transactionNumber} · {rt.commissionPct}%</span>
+                      </div>
+                      <span className="font-bold text-emerald-700">{inr(rt.commissionPaise)} ({rt.status})</span>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          </div>
         </div>
       )}
 
@@ -389,6 +510,23 @@ export default function AdminPortalPage() {
                       {c.isSenior && <span className="rounded-full bg-indigo-100 px-2 py-0.5 text-[10px] text-indigo-800">Senior</span>}
                     </div>
                     <div className="text-slate-500">KYC: {c.kycStatus} · Status: {c.onboardingStatus} · Rating: {c.averageRating}</div>
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      {data.categories.map((cat) => {
+                        const assigned = c.categoryIds?.includes(cat.id);
+                        return (
+                          <button
+                            key={cat.id}
+                            type="button"
+                            onClick={() => toggleCounsellorCategory(c, cat.id)}
+                            className={`rounded-lg px-2 py-0.5 text-[10px] font-bold transition ${
+                              assigned ? "bg-teal-600 text-white" : "border border-slate-200 bg-white text-slate-500"
+                            }`}
+                          >
+                            {cat.name}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
                   <div className="flex flex-wrap gap-2">
                     <button type="button" onClick={() => updateCounsellor(c.id, { isSenior: !c.isSenior })} className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-bold">
@@ -488,6 +626,59 @@ export default function AdminPortalPage() {
               ))}
             </div>
           </form>
+
+          {/* Counsellor Category Management & Assessment Category Mapping (Req 7 & 8) */}
+          <form onSubmit={createCategory} className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-3">
+            <h3 className="text-base font-bold text-slate-900">Career &amp; Counsellor Categories</h3>
+            <div className="grid gap-2 sm:grid-cols-2">
+              <input required placeholder="Category Name (e.g. Law & Policy)" value={catForm.name} onChange={(e) => setCatForm({ ...catForm, name: e.target.value })} className="rounded-xl border border-slate-300 px-3 py-2 text-xs" />
+              <input required placeholder="Description" value={catForm.description} onChange={(e) => setCatForm({ ...catForm, description: e.target.value })} className="rounded-xl border border-slate-300 px-3 py-2 text-xs" />
+            </div>
+            <button type="submit" className="rounded-xl bg-[#0F213A] px-4 py-2 text-xs font-bold text-white">+ Add Category</button>
+            <div className="mt-3 space-y-2 border-t border-slate-100 pt-3">
+              {data.categories.map((cat) => (
+                <div key={cat.id} className="flex items-center justify-between rounded-xl bg-slate-50 px-3 py-2 text-xs">
+                  <span><strong>{cat.name}</strong> · <span className="text-slate-500">{cat.description}</span></span>
+                  <button
+                    type="button"
+                    onClick={() => toggleCategoryActive(cat.id, !cat.active)}
+                    className={`rounded-lg px-2 py-0.5 text-[10px] font-bold ${cat.active ? "bg-emerald-100 text-emerald-800" : "bg-slate-200 text-slate-600"}`}
+                  >
+                    {cat.active ? "Active" : "Inactive"}
+                  </button>
+                </div>
+              ))}
+            </div>
+          </form>
+
+          <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-3">
+            <h3 className="text-base font-bold text-slate-900">Assessment Category Mapping</h3>
+            <p className="text-xs text-slate-500">Map each assessment to one or more categories so Guardians only see matching counsellors.</p>
+            <div className="space-y-3">
+              {data.tests.map((test) => (
+                <div key={test.id} className="rounded-xl border border-slate-100 bg-slate-50 p-3 text-xs">
+                  <div className="font-bold text-slate-900">{test.title}</div>
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {data.categories.map((cat) => {
+                      const mapped = test.categoryIds?.includes(cat.id);
+                      return (
+                        <button
+                          key={cat.id}
+                          type="button"
+                          onClick={() => toggleTestCategory(test, cat.id)}
+                          className={`rounded-lg px-2 py-0.5 text-[10px] font-bold transition ${
+                            mapped ? "bg-indigo-600 text-white" : "border border-slate-200 bg-white text-slate-500"
+                          }`}
+                        >
+                          {cat.name}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
         </div>
       )}
 

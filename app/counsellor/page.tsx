@@ -73,14 +73,16 @@ interface CounsellorDashboardData {
     reports: { id: string; token: string; kind: string; versionNumber: number; includesRemarks: boolean }[];
     topStrengths: { label: string; percent: number }[];
   }[];
-  slots: { id: string; startsAt: string; endsAt: string; status: string }[];
+  slots: { id: string; startsAt: string; endsAt: string; isActive?: boolean; status: string }[];
   bookings: {
     id: string;
     studentName: string;
     educationLevel?: string;
     startsAt: string;
     status: string;
-    meetingLink: string;
+    reportUnlocked?: boolean;
+    meetingLink?: string;
+    reports?: { id: string; token: string; kind: string; versionNumber: number }[];
     notes?: { summary: string; actionPlan: string; remarks: string };
   }[];
   escalationsSent: {
@@ -147,6 +149,7 @@ export default function CounsellorPortalPage() {
   const [notesForm, setNotesForm] = useState({ summary: "", actionPlan: "", remarks: "" });
   const [escModal, setEscModal] = useState<{ bookingId: string; studentName: string } | null>(null);
   const [escForm, setEscForm] = useState({ seniorCounsellorId: "", reason: "", requestNote: "" });
+  const [meetInputs, setMeetInputs] = useState<Record<string, string>>({});
   const [payoutAmt, setPayoutAmt] = useState("1000");
 
   const load = useCallback(async () => {
@@ -211,10 +214,47 @@ export default function CounsellorPortalPage() {
     const end = new Date(start.getTime() + 60 * 60 * 1000);
     await apiFetch("/api/counsellor/slots", {
       method: "POST",
-      body: JSON.stringify({ startsAt: start.toISOString(), endsAt: end.toISOString() }),
+      body: JSON.stringify({ startsAt: start.toISOString(), endsAt: end.toISOString(), isActive: true }),
     });
-    notify("ok", "Slot published to member booking calendar.");
+    notify("ok", "Active slot published to Guardian booking calendar.");
     await load();
+  }
+
+  async function toggleSlotActive(slotId: string, isActive: boolean) {
+    await apiFetch(`/api/counsellor/slots/${slotId}`, {
+      method: "PATCH",
+      body: JSON.stringify({ isActive }),
+    });
+    notify("ok", isActive ? "Slot activated." : "Slot deactivated (hidden from Guardians).");
+    await load();
+  }
+
+  async function respondToInvitation(bookingId: string, action: "ACCEPT" | "REJECT") {
+    try {
+      await apiFetch(`/api/counsellor/bookings/${bookingId}/respond`, {
+        method: "POST",
+        body: JSON.stringify({ action }),
+      });
+      notify("ok", action === "ACCEPT" ? "Invitation accepted! Member report is now unlocked." : "Invitation declined and slot released.");
+      await load();
+    } catch (err) {
+      notify("err", err instanceof Error ? err.message : "Action failed");
+    }
+  }
+
+  async function submitMeetLink(bookingId: string) {
+    const meetingLink = (meetInputs[bookingId] || "").trim();
+    if (!meetingLink) return;
+    try {
+      await apiFetch(`/api/counsellor/bookings/${bookingId}/meeting-link`, {
+        method: "POST",
+        body: JSON.stringify({ meetingLink }),
+      });
+      notify("ok", "Google Meet link shared with the Guardian!");
+      await load();
+    } catch (err) {
+      notify("err", err instanceof Error ? err.message : "Enter a valid Meet URL");
+    }
   }
 
   async function submitSessionNotes(e: React.FormEvent) {
@@ -515,9 +555,22 @@ export default function CounsellorPortalPage() {
             </form>
             <div className="space-y-2 border-t border-slate-100 pt-3">
               {data.slots.map((s) => (
-                <div key={s.id} className="flex items-center justify-between rounded-xl bg-slate-50 px-3 py-2 text-xs">
+                <div key={s.id} className="flex items-center justify-between gap-2 rounded-xl bg-slate-50 px-3 py-2 text-xs">
                   <span>{new Date(s.startsAt).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</span>
-                  <span className="font-bold text-slate-700">{s.status}</span>
+                  <div className="flex items-center gap-2">
+                    <span className="font-bold text-slate-700">{s.status}</span>
+                    {s.status !== "BOOKED" && (
+                      <button
+                        type="button"
+                        onClick={() => toggleSlotActive(s.id, !(s.isActive ?? true))}
+                        className={`rounded-lg px-2 py-0.5 text-[10px] font-bold ${
+                          (s.isActive ?? true) ? "bg-emerald-100 text-emerald-800" : "bg-slate-200 text-slate-600"
+                        }`}
+                      >
+                        {(s.isActive ?? true) ? "Active" : "Inactive"}
+                      </button>
+                    )}
+                  </div>
                 </div>
               ))}
             </div>
@@ -525,33 +578,102 @@ export default function CounsellorPortalPage() {
 
           <div className="lg:col-span-2 space-y-4">
             {data.bookings.map((b) => (
-              <div key={b.id} className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+              <div key={b.id} className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
-                    <h4 className="text-base font-bold text-slate-900">{b.studentName}</h4>
+                    <div className="flex items-center gap-2">
+                      <h4 className="text-base font-bold text-slate-900">{b.studentName}</h4>
+                      <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[10px] font-bold text-slate-700">
+                        {b.status}
+                      </span>
+                    </div>
                     <p className="text-xs text-slate-500">
-                      {b.educationLevel} · {new Date(b.startsAt).toLocaleString("en-IN")} · {b.status}
+                      {b.educationLevel} · {new Date(b.startsAt).toLocaleString("en-IN")}
                     </p>
                   </div>
-                  <div className="flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setNotesModal({ bookingId: b.id, studentName: b.studentName })}
-                      className="rounded-xl bg-[#0F213A] px-3.5 py-2 text-xs font-bold text-white"
-                    >
-                      Submit Notes &amp; Generate Report v2
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setEscModal({ bookingId: b.id, studentName: b.studentName })}
-                      className="rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-bold text-amber-800"
-                    >
-                      Add Senior Counsellor
-                    </button>
-                  </div>
+
+                  {b.status === "PENDING_COUNSELLOR" ? (
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => respondToInvitation(b.id, "ACCEPT")}
+                        className="rounded-xl bg-teal-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-teal-500"
+                      >
+                        Accept Invitation
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => respondToInvitation(b.id, "REJECT")}
+                        className="rounded-xl border border-red-200 px-3.5 py-2 text-xs font-bold text-red-600 hover:bg-red-50"
+                      >
+                        Reject
+                      </button>
+                    </div>
+                  ) : ["ACCEPTED", "CONFIRMED", "COMPLETED"].includes(b.status) ? (
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setNotesModal({ bookingId: b.id, studentName: b.studentName })}
+                        className="rounded-xl bg-[#0F213A] px-3.5 py-2 text-xs font-bold text-white"
+                      >
+                        Submit Notes &amp; Generate Report v2
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEscModal({ bookingId: b.id, studentName: b.studentName })}
+                        className="rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-bold text-amber-800"
+                      >
+                        Add Senior Counsellor
+                      </button>
+                    </div>
+                  ) : null}
                 </div>
+
+                {/* Report Access Gate & Manual Google Meet Link Submission */}
+                {b.status === "PENDING_COUNSELLOR" && (
+                  <div className="rounded-xl border border-amber-200 bg-amber-50/70 px-3.5 py-2.5 text-xs text-amber-900">
+                    Accept this counselling invitation to unlock {b.studentName}&apos;s assessment report and share a Google Meet link.
+                  </div>
+                )}
+
+                {["ACCEPTED", "CONFIRMED", "COMPLETED"].includes(b.status) && (
+                  <div className="space-y-3 border-t border-slate-100 pt-3">
+                    {b.reports && b.reports.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-xs font-bold text-slate-600">Unlocked Reports:</span>
+                        {b.reports.map((r) => (
+                          <a
+                            key={r.id}
+                            href={`${API_URL}/api/reports/${r.id}/download?token=${encodeURIComponent(r.token)}`}
+                            className="inline-flex items-center gap-1 rounded-lg border border-teal-200 bg-teal-50 px-2.5 py-1 text-[11px] font-bold text-teal-800"
+                          >
+                            <FileText className="h-3 w-3" /> {r.kind} v{r.versionNumber}
+                          </a>
+                        ))}
+                      </div>
+                    )}
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <input
+                        type="url"
+                        placeholder="Paste Google Meet link (https://meet.google.com/...)"
+                        value={meetInputs[b.id] ?? b.meetingLink ?? ""}
+                        onChange={(e) => setMeetInputs({ ...meetInputs, [b.id]: e.target.value })}
+                        className="min-w-[260px] flex-1 rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => submitMeetLink(b.id)}
+                        className="rounded-xl bg-teal-600 px-4 py-2 text-xs font-bold text-white hover:bg-teal-500"
+                      >
+                        {b.meetingLink ? "Update Meet Link" : "Submit Google Meet Link"}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
                 {b.notes && (
-                  <div className="mt-3 rounded-xl bg-slate-50 p-3 text-xs text-slate-700">
+                  <div className="rounded-xl bg-slate-50 p-3 text-xs text-slate-700">
                     <strong>Saved Notes:</strong> {b.notes.summary}
                   </div>
                 )}
