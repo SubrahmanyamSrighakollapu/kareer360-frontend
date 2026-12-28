@@ -25,11 +25,11 @@ export function Logo({
         <circle cx="18" cy="18" r="11" stroke="#14B8A6" strokeOpacity="0.45" strokeWidth="1.5" />
         <path
           d="M18 6.5L21.2 14.8L29.5 18L21.2 21.2L18 29.5L14.8 21.2L6.5 18L14.8 14.8L18 6.5Z"
-          fill="url(#dishaCompassGrad)"
+          fill="url(#kareerCompassGrad)"
         />
         <circle cx="18" cy="18" r="2.6" fill="#0F213A" />
         <defs>
-          <linearGradient id="dishaCompassGrad" x1="8" y1="8" x2="28" y2="28" gradientUnits="userSpaceOnUse">
+          <linearGradient id="kareerCompassGrad" x1="8" y1="8" x2="28" y2="28" gradientUnits="userSpaceOnUse">
             <stop stopColor="#FBBF24" />
             <stop offset="1" stopColor="#14B8A6" />
           </linearGradient>
@@ -41,7 +41,7 @@ export function Logo({
             dark ? "text-white" : "text-slate-900"
           }`}
         >
-          DISHA<span className="text-teal-500">360</span>
+          KAREER<span className="text-teal-500">360</span>
         </div>
         {showTagline && (
           <div

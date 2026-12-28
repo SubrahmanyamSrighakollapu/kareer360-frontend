@@ -5,7 +5,6 @@ import { useRouter } from "next/navigation";
 import {
   Award,
   BookOpen,
-  Calendar,
   CheckCircle2,
   ClipboardList,
   Copy,
@@ -22,10 +21,8 @@ import {
   Shield,
   ShoppingCart,
   Sparkles,
-  Star,
   Tag,
   Trash2,
-  UserCheck,
   UserPlus,
   Users,
   Video,
@@ -45,6 +42,7 @@ interface MemberDashboardData {
   };
   profiles: {
     id: string;
+    memberCode?: string;
     fullName: string;
     relationship: string;
     dateOfBirth: string;
@@ -52,9 +50,12 @@ interface MemberDashboardData {
     educationLevel: string;
     institution?: string;
     city: string;
+    country?: string;
+    gender?: string;
+    profession?: string;
+    stream?: string;
+    preferredLanguage?: string;
     isMinor: boolean;
-    formerGuardianUserId?: string;
-    upgradedAt?: string;
     careerInterests?: string;
     goals?: string;
   }[];
@@ -65,7 +66,6 @@ interface MemberDashboardData {
     ageBand: string;
     educationLevel: string;
     isMinor: boolean;
-    formerGuardianUserId?: string;
   };
   profileCompletionPct: number;
   categories: { id: string; slug: string; name: string; description: string }[];
@@ -82,6 +82,7 @@ interface MemberDashboardData {
     durationMinutes: number;
     questionCount: number;
     pricePaise: number;
+    counsellingEligible: boolean;
   }[];
   cartItems: {
     id: string;
@@ -171,7 +172,6 @@ interface MemberDashboardData {
     id: string;
     displayName: string;
     tier: string;
-    isSenior: boolean;
     averageRating: number;
     reviewCount: number;
     bio: string;
@@ -224,6 +224,26 @@ interface MemberDashboardData {
   tickets: { id: string; subject: string; status: string; createdAt: string }[];
 }
 
+interface CounsellingRequestView {
+  id: string;
+  profileId: string;
+  memberName?: string;
+  testSlug?: string;
+  reason: string;
+  status: string;
+  adminReviewNote?: string;
+  createdAt: string;
+  appointment?: {
+    id: string;
+    targetCounsellorId: string;
+    startsAt: string;
+    endsAt: string;
+    timeZone: string;
+    meetingLink?: string;
+    status: string;
+  };
+}
+
 export default function MemberDashboardPage() {
   const router = useRouter();
   const [data, setData] = useState<MemberDashboardData | null>(null);
@@ -232,8 +252,7 @@ export default function MemberDashboardPage() {
   const [loading, setLoading] = useState(true);
   const [toast, setToast] = useState<{ type: "ok" | "err"; msg: string } | null>(null);
 
-  // Add Team Member modal state
-  const [showAddFamily, setShowAddFamily] = useState(false);
+  // Add Team Member form state
   const [familyForm, setFamilyForm] = useState({
     fullName: "",
     relationship: "STUDENT",
@@ -244,21 +263,9 @@ export default function MemberDashboardPage() {
     guardianConsentConfirmed: true,
   });
 
-  // Member-to-Individual Upgrade modal state
-  const [upgradeTarget, setUpgradeTarget] = useState<{ id: string; fullName: string } | null>(null);
-  const [upgradeForm, setUpgradeForm] = useState({ mobile: "", email: "" });
-
-  // Category filter & 5-minute slot hold state
-  const [selectedAssignmentId, setSelectedAssignmentId] = useState<string>("");
-  const [categoryFilter, setCategoryFilter] = useState<string>("");
-  const [heldSlot, setHeldSlot] = useState<{
-    counsellorId: string;
-    counsellorName: string;
-    slotId: string;
-    startsAt: string;
-    heldUntil: string;
-  } | null>(null);
-  const [holdSecondsLeft, setHoldSecondsLeft] = useState<number>(0);
+  // Counselling request workflow (Spec 10) — Guardian requests, Admin assigns.
+  const [counsellingRequests, setCounsellingRequests] = useState<CounsellingRequestView[]>([]);
+  const [counsellingForm, setCounsellingForm] = useState({ assignmentId: "", reason: "" });
 
   // Checkout state
   const [couponInput, setCouponInput] = useState("DISHA20");
@@ -269,6 +276,20 @@ export default function MemberDashboardPage() {
     pricePaise: number;
   } | null>(null);
   const [couponPreview, setCouponPreview] = useState<{ discountPaise: number; label: string } | null>(null);
+  const [offers, setOffers] = useState<
+    {
+      id: string;
+      name: string;
+      code?: string;
+      discountType: "PERCENT" | "FLAT";
+      value: number;
+      maxDiscountPaise?: number;
+      minPurchasePaise: number;
+      priority: number;
+      stackable: boolean;
+    }[]
+  >([]);
+  const [gstRatePercent, setGstRatePercent] = useState(18);
 
   // Review state
   const [reviewDraft, setReviewDraft] = useState<{ bookingId: string; rating: number; comment: string } | null>(null);
@@ -292,23 +313,39 @@ export default function MemberDashboardPage() {
     void load(selectedProfileId || undefined);
   }, [load, selectedProfileId]);
 
+  // Dynamic offers & Admin-configured GST (Spec 9) — refreshed when checkout opens.
   useEffect(() => {
-    if (!heldSlot) {
-      setHoldSecondsLeft(0);
-      return;
-    }
-    const tick = () => {
-      const diff = Math.max(0, Math.floor((new Date(heldSlot.heldUntil).getTime() - Date.now()) / 1000));
-      setHoldSecondsLeft(diff);
-      if (diff === 0) {
-        setHeldSlot(null);
-        void load(selectedProfileId || undefined);
+    if (!checkoutItem) return;
+    void (async () => {
+      try {
+        const res = await apiFetch<{ offers: typeof offers; gstRatePercent: number }>("/api/member/offers");
+        setOffers(res.offers || []);
+        setGstRatePercent(res.gstRatePercent ?? 18);
+      } catch {
+        setOffers([]);
       }
-    };
-    tick();
-    const timer = setInterval(tick, 1000);
-    return () => clearInterval(timer);
-  }, [heldSlot, load, selectedProfileId]);
+    })();
+  }, [checkoutItem]);
+
+  const loadCounsellingRequests = useCallback(async () => {
+    try {
+      const res = await apiFetch<{ requests: CounsellingRequestView[] }>("/api/member/counselling/requests");
+      setCounsellingRequests(res.requests || []);
+    } catch {
+      setCounsellingRequests([]);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (tab !== "counselling") return;
+    void loadCounsellingRequests();
+  }, [tab, loadCounsellingRequests]);
+
+  const eligibleCounsellingAssignments = (data?.testAssignments ?? []).filter(
+    (a) =>
+      a.status === "COMPLETED" &&
+      (data?.tests.find((t) => t.slug === a.testSlug)?.counsellingEligible ?? false),
+  );
 
   function notify(type: "ok" | "err", msg: string) {
     setToast({ type, msg });
@@ -318,24 +355,34 @@ export default function MemberDashboardPage() {
   async function addFamilyMember(e: React.FormEvent) {
     e.preventDefault();
     try {
-      await apiFetch("/api/member/profiles", {
+      const res = await apiFetch<{ profile: { id: string; fullName: string } }>("/api/member/profiles", {
         method: "POST",
         body: JSON.stringify(familyForm),
       });
-      setShowAddFamily(false);
       setFamilyForm({
         fullName: "",
-        relationship: "CHILD",
+        relationship: "STUDENT",
         dateOfBirth: "2012-06-15",
         educationLevel: "Class 8",
         institution: "",
         city: "Hyderabad",
         guardianConsentConfirmed: true,
       });
-      notify("ok", "Family profile added with DPDP consent recorded.");
-      await load(selectedProfileId);
+      notify("ok", `${res.profile.fullName} added to your team.`);
+      setSelectedProfileId(res.profile.id);
+      await load(res.profile.id);
     } catch (err) {
       notify("err", err instanceof Error ? err.message : "Could not add profile");
+    }
+  }
+
+  async function deactivateMember(profileId: string) {
+    try {
+      await apiFetch(`/api/member/profiles/${profileId}`, { method: "DELETE" });
+      notify("ok", "Member removed from your team.");
+      await load(selectedProfileId === profileId ? undefined : selectedProfileId);
+    } catch (err) {
+      notify("err", err instanceof Error ? err.message : "Could not remove member");
     }
   }
 
@@ -351,6 +398,26 @@ export default function MemberDashboardPage() {
       setCouponPreview(null);
       notify("err", err instanceof Error ? err.message : "Invalid coupon");
     }
+  }
+
+  // Mirrors backend resolveOffersForCart for an accurate on-screen preview; the
+  // authoritative total is always computed server-side and returned at checkout.
+  function resolveOfferPreview(pricePaise: number) {
+    const applicable = offers
+      .filter((o) => pricePaise >= o.minPurchasePaise)
+      .sort((a, b) => b.priority - a.priority || b.value - a.value);
+    const applied: typeof offers = [];
+    let total = 0;
+    for (const o of applicable) {
+      if (applied.length > 0 && (!o.stackable || !applied.every((a) => a.stackable))) break;
+      let d = o.discountType === "PERCENT" ? Math.round((pricePaise * o.value) / 100) : o.value;
+      if (o.maxDiscountPaise !== undefined) d = Math.min(d, o.maxDiscountPaise);
+      d = Math.max(0, Math.min(pricePaise, d));
+      if (d <= 0) continue;
+      applied.push(o);
+      total += d;
+    }
+    return { applied, total: Math.min(total, pricePaise) };
   }
 
   async function completeSandboxCheckout() {
@@ -385,7 +452,7 @@ export default function MemberDashboardPage() {
           testSlug,
         }),
       });
-      localStorage.setItem("k360-session", JSON.stringify({ id: res.sessionId, token: res.accessToken }));
+      localStorage.setItem("kareer360-session", JSON.stringify({ id: res.sessionId, token: res.accessToken }));
       router.push("/assessment");
     } catch (err) {
       notify("err", err instanceof Error ? err.message : "Could not launch assessment");
@@ -424,61 +491,42 @@ export default function MemberDashboardPage() {
     }
   }
 
-  async function upgradeMember(e: React.FormEvent) {
+  async function submitCounsellingRequest(e: React.FormEvent) {
     e.preventDefault();
-    if (!upgradeTarget) return;
+    const assignment = data?.testAssignments.find((a) => a.id === counsellingForm.assignmentId);
+    if (!assignment) {
+      notify("err", "Select a completed assessment to request counselling for.");
+      return;
+    }
+    if (counsellingForm.reason.trim().length < 10) {
+      notify("err", "Please describe the reason for counselling (at least 10 characters).");
+      return;
+    }
     try {
-      await apiFetch(`/api/member/profiles/${upgradeTarget.id}/upgrade`, {
+      await apiFetch("/api/member/counselling/requests", {
         method: "POST",
         body: JSON.stringify({
-          mobile: upgradeForm.mobile,
-          email: upgradeForm.email || undefined,
+          profileId: assignment.profileId,
+          testSlug: assignment.testSlug,
+          sessionId: assignment.sessionId,
+          reason: counsellingForm.reason.trim(),
         }),
       });
-      setUpgradeTarget(null);
-      setUpgradeForm({ mobile: "", email: "" });
-      notify("ok", `${upgradeTarget.fullName} upgraded to an independent account! You retain full view access.`);
-      await load(selectedProfileId);
+      setCounsellingForm({ assignmentId: "", reason: "" });
+      notify("ok", "Counselling request submitted. Our team will review and assign a counsellor.");
+      await loadCounsellingRequests();
     } catch (err) {
-      notify("err", err instanceof Error ? err.message : "Upgrade failed");
+      notify("err", err instanceof Error ? err.message : "Could not submit request");
     }
   }
 
-  async function holdSlot(counsellorId: string, counsellorName: string, slot: { id: string; startsAt: string }) {
+  async function cancelCounsellingRequest(id: string) {
     try {
-      const res = await apiFetch<{ slot: { heldUntil: string } }>(`/api/member/slots/${slot.id}/hold`, {
-        method: "POST",
-      });
-      setHeldSlot({
-        counsellorId,
-        counsellorName,
-        slotId: slot.id,
-        startsAt: slot.startsAt,
-        heldUntil: res.slot.heldUntil,
-      });
-      notify("ok", `Slot reserved for 5 minutes! Confirm below to send the invitation.`);
+      await apiFetch(`/api/member/counselling/requests/${id}/cancel`, { method: "POST" });
+      notify("ok", "Counselling request cancelled.");
+      await loadCounsellingRequests();
     } catch (err) {
-      notify("err", err instanceof Error ? err.message : "Could not hold slot");
-    }
-  }
-
-  async function bookSlot(counsellorId: string, slotId: string) {
-    if (!data?.activeProfile) return;
-    try {
-      await apiFetch("/api/member/bookings", {
-        method: "POST",
-        body: JSON.stringify({
-          counsellorId,
-          slotId,
-          profileId: data.activeProfile.id,
-          assignmentId: selectedAssignmentId || undefined,
-        }),
-      });
-      setHeldSlot(null);
-      notify("ok", "Counselling invitation sent to counsellor! Awaiting their acceptance.");
-      await load(selectedProfileId);
-    } catch (err) {
-      notify("err", err instanceof Error ? err.message : "Booking failed");
+      notify("err", err instanceof Error ? err.message : "Could not cancel request");
     }
   }
 
@@ -541,7 +589,7 @@ export default function MemberDashboardPage() {
   if (loading || !data) {
     return (
       <div className="grid min-h-screen place-items-center bg-[#F5F7FB] text-slate-600">
-        Loading Disha360 Member Workspace...
+        Loading Kareer360 Member Workspace...
       </div>
     );
   }
@@ -559,9 +607,10 @@ export default function MemberDashboardPage() {
       subtitle="Guardian Workspace · Manage team members, assignments, reports & counselling"
       tabs={[
         { id: "home", label: "Overview & Team", icon: <Home className="h-4 w-4" /> },
+        { id: "members", label: "Member Management", icon: <Users className="h-4 w-4" />, badge: data.profiles.length },
         { id: "tests", label: "Assignments & Cart", icon: <ClipboardList className="h-4 w-4" />, badge: data.cartItems.length || undefined },
         { id: "reports", label: "Reports & Insights", icon: <FileText className="h-4 w-4" />, badge: data.reports.length },
-        { id: "counselling", label: "1:1 Counselling", icon: <Video className="h-4 w-4" />, badge: data.bookings.length },
+        { id: "counselling", label: "1:1 Counselling", icon: <Video className="h-4 w-4" />, badge: data.bookings.length + counsellingRequests.length },
         { id: "courses", label: "Learning Hub", icon: <BookOpen className="h-4 w-4" /> },
         { id: "referrals", label: "Referrals & Rewards", icon: <Gift className="h-4 w-4" /> },
         { id: "orders", label: "Orders & Privacy", icon: <Receipt className="h-4 w-4" /> },
@@ -576,16 +625,16 @@ export default function MemberDashboardPage() {
           >
             {data.profiles.map((p) => (
               <option key={p.id} value={p.id}>
-                {p.fullName} ({p.formerGuardianUserId ? "Upgraded · Access Retained" : p.relationship})
+                {p.fullName} ({p.relationship})
               </option>
             ))}
           </select>
           <button
             type="button"
-            onClick={() => setShowAddFamily(true)}
+            onClick={() => setTab("members")}
             className="inline-flex items-center gap-1 rounded-xl bg-teal-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-teal-500"
           >
-            <UserPlus className="h-3.5 w-3.5" /> <span className="hidden sm:inline">Add Member</span>
+            <UserPlus className="h-3.5 w-3.5" /> <span className="hidden sm:inline">Manage Members</span>
           </button>
         </div>
       }
@@ -696,7 +745,7 @@ export default function MemberDashboardPage() {
                       type="button"
                       onClick={() => {
                         const s = data.incompleteSessions[0];
-                        localStorage.setItem("k360-session", JSON.stringify({ id: s.id, token: s.token }));
+                        localStorage.setItem("kareer360-session", JSON.stringify({ id: s.id, token: s.token }));
                         router.push("/assessment");
                       }}
                       className="mt-2 rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-bold text-slate-950"
@@ -758,12 +807,12 @@ export default function MemberDashboardPage() {
               </div>
             </div>
 
-            {/* Team Members & Account Upgrade View */}
+            {/* Team Members View */}
             <div className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-sm">
               <div className="flex items-center justify-between">
                 <div>
-                  <h3 className="text-base font-bold text-slate-900">Guardian Team &amp; Account Upgrades</h3>
-                  <p className="text-xs text-slate-500">Manage family, friends &amp; students or upgrade a member to an independent account</p>
+                  <h3 className="text-base font-bold text-slate-900">Guardian Team</h3>
+                  <p className="text-xs text-slate-500">Manage family, friends &amp; students</p>
                 </div>
                 <Users className="h-4 w-4 text-teal-600" />
               </div>
@@ -776,25 +825,11 @@ export default function MemberDashboardPage() {
                         <div>
                           <span className="text-sm font-bold text-slate-900">{p.fullName}</span>
                           <span className="ml-2 text-xs text-slate-500">({p.relationship} · {p.educationLevel})</span>
-                          {p.formerGuardianUserId && (
-                            <span className="ml-2 rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-bold text-indigo-700">
-                              Individual Account · Access Retained
-                            </span>
-                          )}
                         </div>
                         <div className="flex items-center gap-2">
                           <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-bold text-slate-600 border border-slate-200">
                             {p.ageBand}
                           </span>
-                          {p.relationship !== "SELF" && !p.formerGuardianUserId && (
-                            <button
-                              type="button"
-                              onClick={() => setUpgradeTarget({ id: p.id, fullName: p.fullName })}
-                              className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-[11px] font-bold text-indigo-700 hover:bg-indigo-100"
-                            >
-                              <UserCheck className="h-3 w-3" /> Upgrade to Individual
-                            </button>
-                          )}
                         </div>
                       </div>
                       {comp && comp.topStrengths.length > 0 ? (
@@ -812,6 +847,196 @@ export default function MemberDashboardPage() {
                   );
                 })}
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB: MEMBER MANAGEMENT */}
+      {tab === "members" && (
+        <div className="grid gap-6 lg:grid-cols-[380px_1fr]">
+          {/* Add Member */}
+          <div className="h-fit rounded-2xl border border-slate-200/80 bg-white p-6 shadow-sm">
+            <div className="flex items-center gap-2">
+              <UserPlus className="h-4 w-4 text-teal-600" />
+              <h3 className="text-base font-bold text-slate-900">Add New Member</h3>
+            </div>
+            <p className="mt-1 text-xs text-slate-500">
+              Members do not have their own login — you manage assessments &amp; counselling on their behalf.
+            </p>
+            <form onSubmit={addFamilyMember} className="mt-4 space-y-3">
+              <input
+                required
+                placeholder="Full Name"
+                value={familyForm.fullName}
+                onChange={(e) => setFamilyForm({ ...familyForm, fullName: e.target.value })}
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+              />
+              <div className="grid gap-3 sm:grid-cols-2">
+                <select
+                  value={familyForm.relationship}
+                  onChange={(e) => setFamilyForm({ ...familyForm, relationship: e.target.value })}
+                  className="rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                >
+                  <option value="STUDENT">Student</option>
+                  <option value="CHILD">Child</option>
+                  <option value="FAMILY">Family Member</option>
+                  <option value="SPOUSE">Spouse</option>
+                  <option value="PARENT">Parent</option>
+                  <option value="FRIEND">Friend</option>
+                  <option value="OTHER">Other</option>
+                </select>
+                <input
+                  required
+                  type="date"
+                  value={familyForm.dateOfBirth}
+                  onChange={(e) => setFamilyForm({ ...familyForm, dateOfBirth: e.target.value })}
+                  className="rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                />
+                <input
+                  required
+                  placeholder="Class / Level (e.g. Class 8)"
+                  value={familyForm.educationLevel}
+                  onChange={(e) => setFamilyForm({ ...familyForm, educationLevel: e.target.value })}
+                  className="rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                />
+                <input
+                  placeholder="School / Institution"
+                  value={familyForm.institution}
+                  onChange={(e) => setFamilyForm({ ...familyForm, institution: e.target.value })}
+                  className="rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                />
+                <input
+                  required
+                  placeholder="City"
+                  value={familyForm.city}
+                  onChange={(e) => setFamilyForm({ ...familyForm, city: e.target.value })}
+                  className="rounded-xl border border-slate-300 px-3 py-2 text-sm sm:col-span-2"
+                />
+              </div>
+              <label className="flex items-start gap-2.5 rounded-xl border border-teal-100 bg-teal-50/50 p-3 text-xs text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={familyForm.guardianConsentConfirmed}
+                  onChange={(e) => setFamilyForm({ ...familyForm, guardianConsentConfirmed: e.target.checked })}
+                  className="mt-0.5 h-4 w-4 accent-teal-600"
+                />
+                <span>
+                  As primary account holder / guardian, I provide verifiable consent for under-18 assessment &amp; report processing under DPDP Act 2023.
+                </span>
+              </label>
+              <button
+                type="submit"
+                className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-teal-600 py-2.5 text-sm font-bold text-white hover:bg-teal-500"
+              >
+                <UserPlus className="h-4 w-4" /> Add Member
+              </button>
+            </form>
+          </div>
+
+          {/* Members list */}
+          <div className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-sm">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">Team Members ({data.profiles.length})</h3>
+                <p className="text-xs text-slate-500">All profiles linked to your Guardian account</p>
+              </div>
+              <Users className="h-4 w-4 text-teal-600" />
+            </div>
+            <div className="mt-4 space-y-3">
+              {data.profiles.length === 0 ? (
+                <p className="rounded-xl border border-dashed border-slate-300 p-6 text-center text-xs text-slate-400">
+                  No members yet. Add your first member using the form.
+                </p>
+              ) : (
+                data.profiles.map((p) => {
+                  const comp = data.familyComparison.find((f) => f.profileId === p.id);
+                  const isActive = p.id === selectedProfileId;
+                  return (
+                    <div
+                      key={p.id}
+                      className={`rounded-xl border p-4 ${isActive ? "border-teal-400 bg-teal-50/40" : "border-slate-100 bg-slate-50/70"}`}
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div className="flex items-start gap-3">
+                          <div className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-teal-600/10 text-sm font-bold text-teal-700">
+                            {p.fullName.slice(0, 1).toUpperCase()}
+                          </div>
+                          <div>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="text-sm font-bold text-slate-900">{p.fullName}</span>
+                              {isActive && (
+                                <span className="rounded-full bg-teal-600 px-2 py-0.5 text-[10px] font-bold text-white">Active</span>
+                              )}
+                              {p.isMinor && (
+                                <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">Minor</span>
+                              )}
+                            </div>
+                            <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                              <span>{p.relationship}</span>
+                              <span>·</span>
+                              <span>{p.ageBand.replace("_", " ")}</span>
+                              {p.memberCode && (
+                                <>
+                                  <span>·</span>
+                                  <span className="font-mono">{p.memberCode}</span>
+                                </>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          {!isActive && (
+                            <button
+                              type="button"
+                              onClick={() => setSelectedProfileId(p.id)}
+                              className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 hover:border-teal-500"
+                            >
+                              Set Active
+                            </button>
+                          )}
+                          {p.relationship !== "SELF" && (
+                            <button
+                              type="button"
+                              onClick={() => deactivateMember(p.id)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-bold text-red-700 hover:bg-red-100"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" /> Remove
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                      <div className="mt-3 grid grid-cols-2 gap-2 text-xs text-slate-600 sm:grid-cols-3">
+                        <div>
+                          <span className="text-slate-400">Education: </span>
+                          {p.educationLevel}
+                        </div>
+                        {p.institution && (
+                          <div>
+                            <span className="text-slate-400">Institution: </span>
+                            {p.institution}
+                          </div>
+                        )}
+                        <div>
+                          <span className="text-slate-400">City: </span>
+                          {p.city}
+                        </div>
+                      </div>
+                      {comp && comp.topStrengths.length > 0 ? (
+                        <div className="mt-3 flex flex-wrap gap-1.5">
+                          {comp.topStrengths.map((s) => (
+                            <span key={s.label} className="rounded-lg bg-teal-50 px-2 py-0.5 text-[11px] font-semibold text-teal-800">
+                              {s.label} ({s.percent.toFixed(1)}%)
+                            </span>
+                          ))}
+                        </div>
+                      ) : (
+                        <p className="mt-2 text-xs text-slate-400">Assessment not yet taken</p>
+                      )}
+                    </div>
+                  );
+                })
+              )}
             </div>
           </div>
         </div>
@@ -921,13 +1146,12 @@ export default function MemberDashboardPage() {
                           <button
                             type="button"
                             onClick={() => {
-                              setSelectedAssignmentId(asg.id);
-                              setCategoryFilter(asg.categoryIds[0] || "");
+                              setCounsellingForm((f) => ({ ...f, assignmentId: asg.id }));
                               setTab("counselling");
                             }}
                             className="rounded-lg bg-teal-600 px-2.5 py-1.5 font-bold text-white"
                           >
-                            Book Category Counsellor
+                            Request Counsellor
                           </button>
                         )}
                       </div>
@@ -1153,156 +1377,117 @@ export default function MemberDashboardPage() {
       {/* TAB: COUNSELLING */}
       {tab === "counselling" && (
         <div className="space-y-6">
-          {/* Category Filter + Completed Assignment Selector */}
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-xs font-bold uppercase tracking-wider text-slate-500">Filter by Category:</span>
-              <button
-                type="button"
-                onClick={() => setCategoryFilter("")}
-                className={`rounded-xl px-3 py-1.5 text-xs font-bold ${!categoryFilter ? "bg-[#0F213A] text-white" : "bg-slate-100 text-slate-700"}`}
-              >
-                All Domains
-              </button>
-              {data.categories.map((cat) => (
-                <button
-                  key={cat.id}
-                  type="button"
-                  onClick={() => setCategoryFilter(cat.id)}
-                  className={`rounded-xl px-3 py-1.5 text-xs font-bold ${categoryFilter === cat.id ? "bg-teal-600 text-white" : "bg-slate-100 text-slate-700"}`}
-                >
-                  {cat.name}
-                </button>
-              ))}
+          {/* Request Counselling (Spec 10) — Admin-assigned flow */}
+          <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+            <div className="flex items-center gap-2">
+              <Video className="h-4 w-4 text-teal-600" />
+              <h3 className="text-base font-bold text-slate-900">Request a Counselling Session</h3>
             </div>
-            {data.testAssignments.some((a) => a.status === "COMPLETED") && (
-              <select
-                value={selectedAssignmentId}
-                onChange={(e) => {
-                  setSelectedAssignmentId(e.target.value);
-                  const found = data.testAssignments.find((a) => a.id === e.target.value);
-                  if (found?.categoryIds[0]) setCategoryFilter(found.categoryIds[0]);
-                }}
-                className="rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700"
-              >
-                <option value="">Link Completed Assessment (Optional)</option>
-                {data.testAssignments
-                  .filter((a) => a.status === "COMPLETED")
-                  .map((a) => (
-                    <option key={a.id} value={a.id}>
-                      {a.testTitle} ({a.memberName})
-                    </option>
-                  ))}
-              </select>
+            <p className="mt-1 text-xs text-slate-500">
+              Counselling is available for counselling-eligible, completed assessments. Submit a request and our
+              team will review it and assign a certified counsellor for you.
+            </p>
+            {eligibleCounsellingAssignments.length === 0 ? (
+              <div className="mt-4 rounded-xl border border-dashed border-slate-200 bg-slate-50 p-4 text-xs text-slate-500">
+                Complete a counselling-eligible assessment to raise a request. Only eligible, completed assessments
+                appear here.
+              </div>
+            ) : (
+              <form onSubmit={submitCounsellingRequest} className="mt-4 space-y-3">
+                <label className="block">
+                  <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                    Completed Assessment
+                  </span>
+                  <select
+                    value={counsellingForm.assignmentId}
+                    onChange={(e) => setCounsellingForm((f) => ({ ...f, assignmentId: e.target.value }))}
+                    className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm font-semibold text-slate-700 sm:max-w-md"
+                  >
+                    <option value="">Select an assessment</option>
+                    {eligibleCounsellingAssignments.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.testTitle} ({a.memberName})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="block">
+                  <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                    Reason for Counselling
+                  </span>
+                  <textarea
+                    value={counsellingForm.reason}
+                    onChange={(e) => setCounsellingForm((f) => ({ ...f, reason: e.target.value }))}
+                    rows={3}
+                    placeholder="Share what you'd like the counsellor to focus on (career clarity, stream selection, study plan, etc.)"
+                    className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-700"
+                  />
+                </label>
+                <button
+                  type="submit"
+                  className="rounded-xl bg-teal-600 px-5 py-2.5 text-xs font-bold text-white hover:bg-teal-500"
+                >
+                  Submit Counselling Request
+                </button>
+              </form>
             )}
           </div>
 
-          {/* 5-Minute Temporary Slot Hold Banner */}
-          {heldSlot && (
-            <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border-2 border-amber-400 bg-amber-50 p-5 shadow-md">
-              <div>
-                <div className="text-xs font-bold uppercase tracking-wider text-amber-800">
-                  Slot Temporarily Reserved ({Math.floor(holdSecondsLeft / 60)}:
-                  {String(holdSecondsLeft % 60).padStart(2, "0")} remaining)
-                </div>
-                <div className="mt-1 text-sm font-bold text-slate-900">
-                  {heldSlot.counsellorName} · {new Date(heldSlot.startsAt).toLocaleString("en-IN")}
-                </div>
-                <p className="text-xs text-slate-600">
-                  No other user can book this slot during your 5-minute reservation. Confirm to send the invitation.
-                </p>
-              </div>
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  onClick={async () => {
-                    await apiFetch(`/api/member/slots/${heldSlot.slotId}/release`, { method: "POST" }).catch(() => undefined);
-                    setHeldSlot(null);
-                    void load(selectedProfileId);
-                  }}
-                  className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-bold text-slate-700"
-                >
-                  Release
-                </button>
-                <button
-                  type="button"
-                  onClick={() => bookSlot(heldSlot.counsellorId, heldSlot.slotId)}
-                  className="rounded-xl bg-teal-600 px-5 py-2 text-xs font-bold text-white hover:bg-teal-500"
-                >
-                  Confirm &amp; Send Invitation
-                </button>
-              </div>
-            </div>
-          )}
-
-          <div className="grid gap-5 lg:grid-cols-2">
-            {data.counsellors
-              .filter((c) => !categoryFilter || c.categoryIds.includes(categoryFilter))
-              .map((c) => (
-                <div key={c.id} className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-                  <div className="flex items-start justify-between gap-3">
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <h3 className="text-lg font-bold text-slate-900">{c.displayName}</h3>
-                        <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[10px] font-bold text-amber-800">
-                          {c.tier}
-                        </span>
-                        {c.isAttributed && (
-                          <span className="rounded-full bg-teal-100 px-2.5 py-0.5 text-[10px] font-bold text-teal-800">
-                            Your Counsellor
+          {/* My Counselling Requests */}
+          <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+            <h3 className="text-base font-bold text-slate-900">My Counselling Requests</h3>
+            <div className="mt-4 space-y-3">
+              {counsellingRequests.length === 0 ? (
+                <p className="text-xs text-slate-400">No counselling requests raised yet.</p>
+              ) : (
+                counsellingRequests.map((r) => (
+                  <div key={r.id} className="rounded-xl border border-slate-100 bg-slate-50 p-4">
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <span className="font-bold text-slate-900">{r.testSlug || "Counselling"}</span>
+                          <span className="rounded-full border bg-white px-2.5 py-0.5 text-[10px] font-bold text-slate-700">
+                            {r.status.replace(/_/g, " ")}
                           </span>
+                        </div>
+                        <div className="mt-1 text-xs text-slate-500">Requested {fmtDate(r.createdAt)}</div>
+                        <p className="mt-1 max-w-xl text-xs text-slate-600">{r.reason}</p>
+                        {r.adminReviewNote && (
+                          <div className="mt-1 text-xs text-slate-500">Admin note: {r.adminReviewNote}</div>
                         )}
                       </div>
-                      <p className="text-xs font-medium text-slate-500">{c.qualifications}</p>
-                    </div>
-                    <div className="text-right">
-                      <div className="inline-flex items-center gap-1 text-sm font-bold text-slate-900">
-                        <Star className="h-4 w-4 fill-amber-400 text-amber-400" /> {c.averageRating}
-                      </div>
-                      <div className="text-[11px] text-slate-400">{c.reviewCount} reviews</div>
-                    </div>
-                  </div>
-                  <p className="mt-3 text-xs leading-relaxed text-slate-600">{c.bio}</p>
-                  <div className="mt-3 flex flex-wrap gap-1.5">
-                    {c.categories?.map((cat) => (
-                      <span key={cat.id} className="rounded-lg bg-indigo-50 px-2.5 py-1 text-[11px] font-bold text-indigo-700">
-                        {cat.name}
-                      </span>
-                    ))}
-                  </div>
-                  <div className="mt-4 border-t border-slate-100 pt-4">
-                    <div className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                      Active Slots ({c.availableSlots.length}) · Click to Reserve 5 Min
-                    </div>
-                    <div className="mt-2.5 flex flex-wrap gap-2">
-                      {c.availableSlots.length === 0 ? (
-                        <span className="text-xs text-slate-400">No active open slots currently</span>
-                      ) : (
-                        c.availableSlots.map((slot) => (
-                          <button
-                            key={slot.id}
-                            type="button"
-                            onClick={() => holdSlot(c.id, c.displayName, slot)}
-                            className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition ${
-                              heldSlot?.slotId === slot.id
-                                ? "border-amber-400 bg-amber-100 text-amber-900"
-                                : "border-teal-200 bg-teal-50/70 text-teal-800 hover:bg-teal-600 hover:text-white"
-                            }`}
+                      <div className="flex items-center gap-2">
+                        {r.appointment?.meetingLink && (
+                          <a
+                            href={r.appointment.meetingLink}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1.5 rounded-xl bg-teal-600 px-3.5 py-2 text-xs font-bold text-white"
                           >
-                            <Calendar className="h-3.5 w-3.5" />
-                            {new Date(slot.startsAt).toLocaleString("en-IN", {
-                              day: "numeric",
-                              month: "short",
-                              hour: "2-digit",
-                              minute: "2-digit",
-                            })}
+                            <Video className="h-3.5 w-3.5" /> Join Google Meet
+                          </a>
+                        )}
+                        {!["COMPLETED", "CANCELLED", "REJECTED"].includes(r.status) && (
+                          <button
+                            type="button"
+                            onClick={() => cancelCounsellingRequest(r.id)}
+                            className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-700"
+                          >
+                            Cancel
                           </button>
-                        ))
-                      )}
+                        )}
+                      </div>
                     </div>
+                    {r.appointment && (
+                      <div className="mt-3 border-t border-slate-200/70 pt-3 text-xs text-slate-600">
+                        Scheduled {new Date(r.appointment.startsAt).toLocaleString("en-IN")} ·{" "}
+                        <span className="font-semibold">{r.appointment.status.replace(/_/g, " ")}</span>
+                      </div>
+                    )}
                   </div>
-                </div>
-              ))}
+                ))
+              )}
+            </div>
           </div>
 
           <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
@@ -1547,7 +1732,7 @@ export default function MemberDashboardPage() {
                   const url = URL.createObjectURL(blob);
                   const a = document.createElement("a");
                   a.href = url;
-                  a.download = "disha360-my-data.json";
+                  a.download = "kareer360-my-data.json";
                   a.click();
                 }}
                 className="mt-3 inline-flex items-center gap-2 rounded-xl border border-slate-300 px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"
@@ -1588,83 +1773,6 @@ export default function MemberDashboardPage() {
         </div>
       )}
 
-      {/* MODAL: ADD FAMILY MEMBER */}
-      {showAddFamily && (
-        <div className="fixed inset-0 z-50 grid place-items-center bg-slate-950/60 p-4 backdrop-blur-sm">
-          <form onSubmit={addFamilyMember} className="w-full max-w-lg rounded-3xl bg-white p-6 shadow-2xl space-y-4">
-            <div className="flex items-center justify-between">
-              <h3 className="text-lg font-bold text-slate-900">Add Family Profile</h3>
-              <button type="button" onClick={() => setShowAddFamily(false)} className="text-xs font-bold text-slate-400">
-                Close
-              </button>
-            </div>
-            <div className="grid gap-3 sm:grid-cols-2">
-              <input
-                required
-                placeholder="Full Name"
-                value={familyForm.fullName}
-                onChange={(e) => setFamilyForm({ ...familyForm, fullName: e.target.value })}
-                className="rounded-xl border border-slate-300 px-3 py-2 text-sm"
-              />
-              <select
-                value={familyForm.relationship}
-                onChange={(e) => setFamilyForm({ ...familyForm, relationship: e.target.value })}
-                className="rounded-xl border border-slate-300 px-3 py-2 text-sm"
-              >
-                <option value="STUDENT">Student</option>
-                <option value="FAMILY">Family Member</option>
-                <option value="CHILD">Child</option>
-                <option value="FRIEND">Friend</option>
-                <option value="SPOUSE">Spouse</option>
-                <option value="PARENT">Parent</option>
-                <option value="OTHER">Other</option>
-              </select>
-              <input
-                required
-                type="date"
-                value={familyForm.dateOfBirth}
-                onChange={(e) => setFamilyForm({ ...familyForm, dateOfBirth: e.target.value })}
-                className="rounded-xl border border-slate-300 px-3 py-2 text-sm"
-              />
-              <input
-                required
-                placeholder="Class / Level (e.g. Class 8)"
-                value={familyForm.educationLevel}
-                onChange={(e) => setFamilyForm({ ...familyForm, educationLevel: e.target.value })}
-                className="rounded-xl border border-slate-300 px-3 py-2 text-sm"
-              />
-              <input
-                placeholder="School / Institution"
-                value={familyForm.institution}
-                onChange={(e) => setFamilyForm({ ...familyForm, institution: e.target.value })}
-                className="rounded-xl border border-slate-300 px-3 py-2 text-sm"
-              />
-              <input
-                required
-                placeholder="City"
-                value={familyForm.city}
-                onChange={(e) => setFamilyForm({ ...familyForm, city: e.target.value })}
-                className="rounded-xl border border-slate-300 px-3 py-2 text-sm"
-              />
-            </div>
-            <label className="flex items-start gap-2.5 rounded-xl border border-teal-100 bg-teal-50/50 p-3 text-xs text-slate-700">
-              <input
-                type="checkbox"
-                checked={familyForm.guardianConsentConfirmed}
-                onChange={(e) => setFamilyForm({ ...familyForm, guardianConsentConfirmed: e.target.checked })}
-                className="mt-0.5 h-4 w-4 accent-teal-600"
-              />
-              <span>
-                As primary account holder / guardian, I provide verifiable consent for under-18 assessment &amp; report processing under DPDP Act 2023.
-              </span>
-            </label>
-            <button type="submit" className="w-full rounded-xl bg-teal-600 py-2.5 text-sm font-bold text-white">
-              Save Family Profile
-            </button>
-          </form>
-        </div>
-      )}
-
       {/* MODAL: SANDBOX CHECKOUT */}
       {checkoutItem && (
         <div className="fixed inset-0 z-50 grid place-items-center bg-slate-950/60 p-4 backdrop-blur-sm">
@@ -1701,32 +1809,59 @@ export default function MemberDashboardPage() {
                 {couponPreview.label} · Discount {inr(couponPreview.discountPaise)}
               </div>
             )}
-            <div className="rounded-xl bg-slate-50 p-3.5 text-xs space-y-1">
-              <div className="flex justify-between">
-                <span>Subtotal</span>
-                <span>{inr(checkoutItem.pricePaise)}</span>
-              </div>
-              <div className="flex justify-between text-emerald-700">
-                <span>Discount</span>
-                <span>-{inr(couponPreview?.discountPaise || 0)}</span>
-              </div>
-              <div className="flex justify-between">
-                <span>GST (18%)</span>
-                <span>
-                  {inr(Math.round(Math.max(0, checkoutItem.pricePaise - (couponPreview?.discountPaise || 0)) * 0.18))}
-                </span>
-              </div>
-              <div className="flex justify-between border-t border-slate-200 pt-1.5 text-sm font-extrabold text-slate-900">
-                <span>Total</span>
-                <span>
-                  {inr(
-                    Math.round(
-                      Math.max(0, checkoutItem.pricePaise - (couponPreview?.discountPaise || 0)) * 1.18,
-                    ),
+            {(() => {
+              const offerPreview = resolveOfferPreview(checkoutItem.pricePaise);
+              const totalDiscount = Math.min(
+                checkoutItem.pricePaise,
+                offerPreview.total + (couponPreview?.discountPaise || 0),
+              );
+              const net = Math.max(0, checkoutItem.pricePaise - totalDiscount);
+              const tax = Math.round((net * gstRatePercent) / 100);
+              const total = net + tax;
+              return (
+                <>
+                  {offerPreview.applied.length > 0 && (
+                    <div className="rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-800 space-y-0.5">
+                      {offerPreview.applied.map((o) => (
+                        <div key={o.id} className="flex justify-between font-semibold">
+                          <span className="flex items-center gap-1">
+                            <Gift className="h-3 w-3" /> {o.name}
+                          </span>
+                          <span>
+                            -{inr(
+                              o.discountType === "PERCENT"
+                                ? Math.min(
+                                    Math.round((checkoutItem.pricePaise * o.value) / 100),
+                                    o.maxDiscountPaise ?? Number.MAX_SAFE_INTEGER,
+                                  )
+                                : o.value,
+                            )}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
                   )}
-                </span>
-              </div>
-            </div>
+                  <div className="rounded-xl bg-slate-50 p-3.5 text-xs space-y-1">
+                    <div className="flex justify-between">
+                      <span>Subtotal</span>
+                      <span>{inr(checkoutItem.pricePaise)}</span>
+                    </div>
+                    <div className="flex justify-between text-emerald-700">
+                      <span>Offers &amp; coupon savings</span>
+                      <span>-{inr(totalDiscount)}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span>GST ({gstRatePercent}%)</span>
+                      <span>{inr(tax)}</span>
+                    </div>
+                    <div className="flex justify-between border-t border-slate-200 pt-1.5 text-sm font-extrabold text-slate-900">
+                      <span>Total</span>
+                      <span>{inr(total)}</span>
+                    </div>
+                  </div>
+                </>
+              );
+            })()}
             <button
               type="button"
               onClick={completeSandboxCheckout}
@@ -1735,41 +1870,6 @@ export default function MemberDashboardPage() {
               Simulate Payment Success &amp; Unlock
             </button>
           </div>
-        </div>
-      )}
-
-      {/* MODAL: UPGRADE TEAM MEMBER TO INDIVIDUAL ACCOUNT (Requirement 6) */}
-      {upgradeTarget && (
-        <div className="fixed inset-0 z-50 grid place-items-center bg-slate-950/60 p-4 backdrop-blur-sm">
-          <form onSubmit={upgradeMember} className="w-full max-w-md rounded-3xl bg-white p-6 shadow-2xl space-y-4">
-            <h3 className="text-lg font-bold text-slate-900">Upgrade {upgradeTarget.fullName}</h3>
-            <p className="text-xs text-slate-600">
-              {upgradeTarget.fullName} will receive an independent Individual &amp; Guardian account while retaining all past assignments, reports, and counselling history. You will also keep full access.
-            </p>
-            <input
-              required
-              type="tel"
-              placeholder="Member's 10-digit Mobile Number"
-              value={upgradeForm.mobile}
-              onChange={(e) => setUpgradeForm({ ...upgradeForm, mobile: e.target.value })}
-              className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm"
-            />
-            <input
-              type="email"
-              placeholder="Member's Email (Optional)"
-              value={upgradeForm.email}
-              onChange={(e) => setUpgradeForm({ ...upgradeForm, email: e.target.value })}
-              className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm"
-            />
-            <div className="flex justify-end gap-2">
-              <button type="button" onClick={() => setUpgradeTarget(null)} className="px-4 py-2 text-xs font-bold text-slate-500">
-                Cancel
-              </button>
-              <button type="submit" className="rounded-xl bg-indigo-600 px-4 py-2 text-xs font-bold text-white">
-                Authorize &amp; Upgrade
-              </button>
-            </div>
-          </form>
         </div>
       )}
 

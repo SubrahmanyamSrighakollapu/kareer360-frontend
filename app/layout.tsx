@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Disha360 | Discover. Decide. Direct.",
+  title: "Kareer360 | Discover. Decide. Direct.",
   description:
     "Psychometric career discovery, family learning profiles, and certified 1:1 career counselling.",
 };

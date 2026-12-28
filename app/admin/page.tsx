@@ -14,9 +14,11 @@ import {
   Landmark,
   RefreshCw,
   Settings,
+  Share2,
   Shield,
   Tag,
   Users,
+  Video,
 } from "lucide-react";
 import { TrendAreaChart } from "../components/Charts";
 import { PortalShell } from "../components/PortalShell";
@@ -40,7 +42,7 @@ interface AdminDashboardData {
   counsellors: {
     id: string;
     displayName: string;
-    isSenior: boolean;
+    counsellorCode?: string;
     tier: string;
     tierScore: number;
     kycStatus: string;
@@ -64,9 +66,9 @@ interface AdminDashboardData {
   coupons: { id: string; code: string; discountType: string; value: number; usedCount: number; active: boolean }[];
   courses: { id: string; title: string; audience: string; category: string; isMandatory: boolean; pricePaise: number }[];
   payouts: { id: string; userId: string; amountPaise: number; tdsPaise: number; netPaise: number; status: string; destination: string }[];
-  commissionRules: { id: string; scope: string; targetKey?: string; percent: number; escalationSplit: number; effectiveFrom: string }[];
-  escalations: { id: string; studentName: string; reason: string; status: string; splitPercentSenior: number }[];
+  commissionRules: { id: string; scope: string; targetKey?: string; percent: number; effectiveFrom: string }[];
   reviews: { id: string; rating?: number; reviewComment?: string; reviewFlagged?: boolean }[];
+  tickets: { id: string; userId: string; subject: string; message: string; status: string; createdAt: string }[];
   settings: {
     settlementDayOfMonth: number;
     refundWindowDays: number;
@@ -77,6 +79,109 @@ interface AdminDashboardData {
     referralSlabs?: { transactionFrom: number; percent: number }[];
   };
   auditLogs: { id: string; actorName?: string; action: string; entityType: string; entityId: string; createdAt: string }[];
+}
+
+interface AdminCounsellingRequest {
+  id: string;
+  guardianUserId: string;
+  profileId: string;
+  memberName?: string;
+  guardianName?: string;
+  testSlug?: string;
+  reportStatus?: string;
+  reason: string;
+  status: string;
+  adminReviewNote?: string;
+  createdAt: string;
+  appointment?: {
+    id: string;
+    targetCounsellorId: string;
+    startsAt: string;
+    endsAt: string;
+    status: string;
+    meetingLink?: string;
+  };
+}
+
+interface EligibleCounsellor {
+  id: string;
+  userId: string;
+  displayName: string;
+  specialisations: string[];
+  categoryIds: string[];
+  languages: string[];
+  meetLink?: string;
+}
+
+interface AdminCounsellingCompletion {
+  id: string;
+  appointmentId: string;
+  requestId: string;
+  targetCounsellorId: string;
+  selectedAttendeeIds: string[];
+  sessionNotes?: string;
+  status: string;
+  adminReviewNote?: string;
+  reviewedAt?: string;
+  submittedAt: string;
+  memberName?: string;
+  memberCode?: string;
+  guardianName?: string;
+  targetCounsellorName?: string;
+  attendees: { id: string; displayName: string }[];
+  appointment?: { id: string; startsAt: string; endsAt: string; status: string; meetingLink?: string };
+  commissionSnapshot?: {
+    ruleId: string;
+    ruleVersion: number;
+    targetAmountPaise: number;
+    attendeeAmountPaise: number;
+    capturedAt: string;
+  };
+}
+
+interface AdminCounsellingCommissionRule {
+  id: string;
+  version: number;
+  targetAmountPaise: number;
+  attendeeAmountPaise: number;
+  effectiveFrom: string;
+  active: boolean;
+  createdAt: string;
+}
+
+interface AdminReferralCommissionRule {
+  id: string;
+  version: number;
+  type: "PERCENT" | "FIXED";
+  value: number;
+  basis: "DISCOUNTED_AMOUNT" | "NET_EXCLUDING_TAX";
+  applicableTestIds: string[];
+  applicableCategoryIds: string[];
+  effectiveFrom: string;
+  active: boolean;
+  createdAt: string;
+}
+
+interface AdminReferralAttribution {
+  userId: string;
+  fullName?: string;
+  mobile: string;
+  referralCodeUsed?: string;
+  attributedReferralPartnerId?: string;
+}
+
+// Phase 8: per-account wallet balances reconciled against the immutable ledger (Spec 15).
+interface AdminWalletSummary {
+  userId: string;
+  walletId: string;
+  pendingLienPaise: number;
+  availableMainPaise: number;
+  lifetimePaise: number;
+  paidNetPaise: number;
+  tdsWithheldPaise: number;
+  ledgerLienPaise: number;
+  ledgerMainPaise: number;
+  consistent: boolean;
 }
 
 export default function AdminPortalPage() {
@@ -98,9 +203,52 @@ export default function AdminPortalPage() {
     description: "",
     pricePaise: 0,
   });
-  const [ruleForm, setRuleForm] = useState({ scope: "GLOBAL", targetKey: "", percent: 22, escalationSplit: 35 });
+  const [ruleForm, setRuleForm] = useState({ scope: "GLOBAL", targetKey: "", percent: 22 });
   const [catForm, setCatForm] = useState({ name: "", description: "" });
   const [settingsDraft, setSettingsDraft] = useState<AdminDashboardData["settings"] | null>(null);
+
+  // Counselling request review & assignment (Spec 10/11)
+  const [counsellingRequests, setCounsellingRequests] = useState<AdminCounsellingRequest[]>([]);
+  const [eligibleCounsellors, setEligibleCounsellors] = useState<EligibleCounsellor[]>([]);
+  const [assignForm, setAssignForm] = useState({
+    requestId: "",
+    targetCounsellorId: "",
+    additionalCounsellorIds: [] as string[],
+    startsAt: "",
+    endsAt: "",
+    meetingLink: "",
+  });
+
+  // Phase 6: Meeting completion approval & versioned counselling commission rules
+  const [completions, setCompletions] = useState<AdminCounsellingCompletion[]>([]);
+  const [counsellingCommissionRules, setCounsellingCommissionRules] = useState<AdminCounsellingCommissionRule[]>([]);
+  const [completionReview, setCompletionReview] = useState<Record<string, string>>({});
+  const [ccRuleForm, setCcRuleForm] = useState({ targetRupees: 1000, attendeeRupees: 300 });
+
+  // Phase 7: Referral Partner lifetime attribution & versioned commission rules
+  const [referralCommissionRules, setReferralCommissionRules] = useState<AdminReferralCommissionRule[]>([]);
+  const [referralGuardians, setReferralGuardians] = useState<AdminReferralAttribution[]>([]);
+  const [referralPartners, setReferralPartners] = useState<
+    { id: string; displayName: string; partnerCode: string }[]
+  >([]);
+  const [referralRuleForm, setReferralRuleForm] = useState<{
+    type: "PERCENT" | "FIXED";
+    value: number;
+    basis: "DISCOUNTED_AMOUNT" | "NET_EXCLUDING_TAX";
+  }>({ type: "PERCENT", value: 15, basis: "DISCOUNTED_AMOUNT" });
+  const [attributionDraft, setAttributionDraft] = useState<Record<string, { partnerId: string; reason: string }>>({});
+
+  // Phase 8: wallet management & ledger reconciliation (Spec 15/20)
+  const [walletSummaries, setWalletSummaries] = useState<AdminWalletSummary[]>([]);
+  const [walletInconsistentCount, setWalletInconsistentCount] = useState(0);
+
+  // Phase 9: search, filters & reporting (Spec 20/24)
+  const [userSearch, setUserSearch] = useState("");
+  const [userStatusFilter, setUserStatusFilter] = useState("ALL");
+  const [counsellorSearch, setCounsellorSearch] = useState("");
+  const [auditSearch, setAuditSearch] = useState("");
+  const [ticketStatusFilter, setTicketStatusFilter] = useState("ALL");
+  const [ticketReply, setTicketReply] = useState<Record<string, string>>({});
 
   const load = useCallback(async () => {
     try {
@@ -119,6 +267,206 @@ export default function AdminPortalPage() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  const loadCounselling = useCallback(async () => {
+    try {
+      const res = await apiFetch<{ requests: AdminCounsellingRequest[] }>("/api/admin/counselling/requests");
+      setCounsellingRequests(res.requests || []);
+    } catch {
+      setCounsellingRequests([]);
+    }
+  }, []);
+
+  const loadCompletions = useCallback(async () => {
+    try {
+      const res = await apiFetch<{ completions: AdminCounsellingCompletion[]; commissionRules: AdminCounsellingCommissionRule[] }>(
+        "/api/admin/counselling/completions",
+      );
+      setCompletions(res.completions || []);
+      setCounsellingCommissionRules(res.commissionRules || []);
+    } catch {
+      setCompletions([]);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (tab !== "counselling") return;
+    void loadCounselling();
+    void loadCompletions();
+  }, [tab, loadCounselling, loadCompletions]);
+
+  const loadReferral = useCallback(async () => {
+    try {
+      const [rulesRes, attrRes] = await Promise.all([
+        apiFetch<{ rules: AdminReferralCommissionRule[] }>("/api/admin/referral/commission-rules"),
+        apiFetch<{ guardians: AdminReferralAttribution[]; partners: { id: string; displayName: string; partnerCode: string }[] }>(
+          "/api/admin/referral/attributions",
+        ),
+      ]);
+      setReferralCommissionRules(rulesRes.rules || []);
+      setReferralGuardians(attrRes.guardians || []);
+      setReferralPartners(attrRes.partners || []);
+    } catch {
+      setReferralCommissionRules([]);
+      setReferralGuardians([]);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (tab !== "referral") return;
+    void loadReferral();
+  }, [tab, loadReferral]);
+
+  const loadWallets = useCallback(async () => {
+    try {
+      const res = await apiFetch<{ summaries: AdminWalletSummary[]; inconsistentCount: number }>("/api/admin/wallets");
+      setWalletSummaries(res.summaries || []);
+      setWalletInconsistentCount(res.inconsistentCount || 0);
+    } catch {
+      setWalletSummaries([]);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (tab !== "finance") return;
+    void loadWallets();
+  }, [tab, loadWallets]);
+
+  async function createReferralRule(e: React.FormEvent) {
+    e.preventDefault();
+    try {
+      await apiFetch("/api/admin/referral/commission-rules", {
+        method: "POST",
+        body: JSON.stringify({
+          type: referralRuleForm.type,
+          // PERCENT value is a percentage; FIXED value is entered in ₹ and sent as paise.
+          value: referralRuleForm.type === "FIXED" ? Math.round(referralRuleForm.value * 100) : referralRuleForm.value,
+          basis: referralRuleForm.basis,
+        }),
+      });
+      notify("ok", "New referral commission rule version published.");
+      await loadReferral();
+    } catch (err) {
+      notify("err", err instanceof Error ? err.message : "Could not publish rule");
+    }
+  }
+
+  async function correctAttribution(guardianUserId: string) {
+    const draft = attributionDraft[guardianUserId];
+    if (!draft?.reason || draft.reason.trim().length < 3) {
+      notify("err", "A reason is required to correct attribution.");
+      return;
+    }
+    try {
+      await apiFetch(`/api/admin/referral/attributions/${guardianUserId}`, {
+        method: "POST",
+        body: JSON.stringify({ partnerId: draft.partnerId || undefined, reason: draft.reason.trim() }),
+      });
+      notify("ok", "Guardian referral attribution corrected (audited).");
+      setAttributionDraft((d) => ({ ...d, [guardianUserId]: { partnerId: "", reason: "" } }));
+      await loadReferral();
+    } catch (err) {
+      notify("err", err instanceof Error ? err.message : "Could not correct attribution");
+    }
+  }
+
+  async function reviewCounselling(
+    id: string,
+    decision: "UNDER_REVIEW" | "AWAITING_ASSIGNMENT" | "REJECTED",
+    note?: string,
+  ) {
+    try {
+      await apiFetch(`/api/admin/counselling/requests/${id}/review`, {
+        method: "POST",
+        body: JSON.stringify({ decision, note }),
+      });
+      notify("ok", `Counselling request marked ${decision.replace(/_/g, " ").toLowerCase()}.`);
+      await loadCounselling();
+    } catch (err) {
+      notify("err", err instanceof Error ? err.message : "Could not update request");
+    }
+  }
+
+  async function loadEligibleCounsellors(requestId: string, startsAt?: string, endsAt?: string) {
+    const params = new URLSearchParams({ requestId });
+    if (startsAt && endsAt) {
+      params.set("startsAt", new Date(startsAt).toISOString());
+      params.set("endsAt", new Date(endsAt).toISOString());
+    }
+    const res = await apiFetch<{ counsellors: EligibleCounsellor[] }>(
+      `/api/admin/counselling/eligible-counsellors?${params.toString()}`,
+    );
+    setEligibleCounsellors(res.counsellors || []);
+  }
+
+  async function assignCounselling(e: React.FormEvent) {
+    e.preventDefault();
+    if (!assignForm.requestId || !assignForm.targetCounsellorId || !assignForm.startsAt || !assignForm.endsAt) {
+      notify("err", "Select a counsellor and a valid appointment window.");
+      return;
+    }
+    try {
+      await apiFetch(`/api/admin/counselling/requests/${assignForm.requestId}/assign`, {
+        method: "POST",
+        body: JSON.stringify({
+          targetCounsellorId: assignForm.targetCounsellorId,
+          additionalCounsellorIds: assignForm.additionalCounsellorIds,
+          startsAt: new Date(assignForm.startsAt).toISOString(),
+          endsAt: new Date(assignForm.endsAt).toISOString(),
+          meetingLink: assignForm.meetingLink.trim() || undefined,
+        }),
+      });
+      setAssignForm({
+        requestId: "",
+        targetCounsellorId: "",
+        additionalCounsellorIds: [],
+        startsAt: "",
+        endsAt: "",
+        meetingLink: "",
+      });
+      setEligibleCounsellors([]);
+      notify("ok", "Counsellor assigned & appointment confirmed. Guardian notified.");
+      await loadCounselling();
+    } catch (err) {
+      notify("err", err instanceof Error ? err.message : "Could not assign counsellor");
+    }
+  }
+
+  async function reviewCompletion(id: string, decision: "APPROVE" | "REJECT") {
+    try {
+      const note = (completionReview[id] || "").trim() || undefined;
+      const res = await apiFetch<{ commission?: { creditedCount: number; totalPaise: number } }>(
+        `/api/admin/counselling/completions/${id}/review`,
+        { method: "POST", body: JSON.stringify({ decision, note }) },
+      );
+      if (decision === "APPROVE") {
+        notify("ok", `Completion approved. ${res.commission?.creditedCount || 0} commission(s) credited (${inr(res.commission?.totalPaise || 0)}).`);
+      } else {
+        notify("ok", "Completion rejected — target counsellor notified to resubmit.");
+      }
+      setCompletionReview((r) => ({ ...r, [id]: "" }));
+      await Promise.all([loadCompletions(), loadCounselling()]);
+    } catch (err) {
+      notify("err", err instanceof Error ? err.message : "Could not review completion");
+    }
+  }
+
+  async function createCounsellingCommissionRule(e: React.FormEvent) {
+    e.preventDefault();
+    try {
+      await apiFetch("/api/admin/counselling/commission-rules", {
+        method: "POST",
+        body: JSON.stringify({
+          targetAmountPaise: Math.round(ccRuleForm.targetRupees * 100),
+          attendeeAmountPaise: Math.round(ccRuleForm.attendeeRupees * 100),
+        }),
+      });
+      notify("ok", "New counselling commission rule version created (applies to future assignments).");
+      await loadCompletions();
+    } catch (err) {
+      notify("err", err instanceof Error ? err.message : "Could not create commission rule");
+    }
+  }
 
   function notify(type: "ok" | "err", msg: string) {
     setToast({ type, msg });
@@ -139,7 +487,7 @@ export default function AdminPortalPage() {
       `/api/admin/users/${userId}/impersonate`,
       { method: "POST" },
     );
-    const raw = localStorage.getItem("disha360-auth");
+    const raw = localStorage.getItem("kareer360-auth");
     const prev = raw ? JSON.parse(raw) : {};
     setStoredTokens({ accessToken: res.accessToken, refreshToken: prev.refreshToken || "" });
     router.push(roleHome(res.user.activeRole));
@@ -213,6 +561,45 @@ export default function AdminPortalPage() {
     await load();
   }
 
+  // Phase 9: client-side CSV reporting export (Spec 20/24).
+  function exportCsv(filename: string, rows: (string | number)[][]) {
+    const escape = (v: string | number) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+    const csv = rows.map((r) => r.map(escape).join(",")).join("\r\n");
+    const blob = new Blob([`\uFEFF${csv}`], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  async function updateTicket(id: string, status: string) {
+    const reply = ticketReply[id]?.trim();
+    await apiFetch(`/api/admin/support-tickets/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify(reply ? { status, reply } : { status }),
+    });
+    setTicketReply((prev) => ({ ...prev, [id]: "" }));
+    notify("ok", `Support ticket marked ${status.replace(/_/g, " ").toLowerCase()}.`);
+    await load();
+  }
+
+  function exportPayouts() {
+    exportCsv(`kareer360-payouts-${new Date().toISOString().slice(0, 10)}.csv`, [
+      ["Payout ID", "User ID", "Gross INR", "TDS INR", "Net INR", "Status", "Destination"],
+      ...data!.payouts.map((p) => [
+        p.id,
+        p.userId,
+        (p.amountPaise / 100).toFixed(2),
+        (p.tdsPaise / 100).toFixed(2),
+        (p.netPaise / 100).toFixed(2),
+        p.status,
+        p.destination,
+      ]),
+    ]);
+  }
+
   async function saveSettings(e: React.FormEvent) {
     e.preventDefault();
     if (!settingsDraft) return;
@@ -220,7 +607,7 @@ export default function AdminPortalPage() {
       method: "PATCH",
       body: JSON.stringify(settingsDraft),
     });
-    notify("ok", "Global Disha360 settings saved.");
+    notify("ok", "Global Kareer360 settings saved.");
     await load();
   }
 
@@ -257,7 +644,32 @@ export default function AdminPortalPage() {
     return <div className="grid min-h-screen place-items-center bg-[#F5F7FB] text-slate-600">Loading Admin Control Plane...</div>;
   }
 
-  const isFinanceOnly = data.role === "FINANCE_ADMIN";
+  // Phase 9: derived filtered/searched lists (Spec 20/24).
+  const filteredCounsellors = data.counsellors.filter((c) => {
+    const q = counsellorSearch.trim().toLowerCase();
+    if (!q) return true;
+    return c.displayName.toLowerCase().includes(q) || (c.counsellorCode || "").toLowerCase().includes(q);
+  });
+  const filteredUsers = data.users.filter((u) => {
+    if (userStatusFilter !== "ALL" && u.status !== userStatusFilter) return false;
+    const q = userSearch.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      (u.fullName || "").toLowerCase().includes(q) ||
+      u.mobile.includes(q) ||
+      u.roles.join(",").toLowerCase().includes(q)
+    );
+  });
+  const filteredAuditLogs = data.auditLogs.filter((log) => {
+    const q = auditSearch.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      log.action.toLowerCase().includes(q) ||
+      log.entityType.toLowerCase().includes(q) ||
+      (log.actorName || "").toLowerCase().includes(q)
+    );
+  });
+  const filteredTickets = data.tickets.filter((t) => ticketStatusFilter === "ALL" || t.status === ticketStatusFilter);
 
   return (
     <PortalShell
@@ -266,18 +678,27 @@ export default function AdminPortalPage() {
       activeTab={tab}
       onTabChange={setTab}
       onUserUpdated={load}
-      title="Disha360 Control Plane"
+      title="Kareer360 Control Plane"
       subtitle={`Signed in as ${data.role} · RBAC-enforced operations, finance & CMS`}
       tabs={[
         { id: "analytics", label: "Executive Analytics", icon: <BarChart3 className="h-4 w-4" /> },
         { id: "finance", label: "Finance & Settlements", icon: <Landmark className="h-4 w-4" />, badge: data.payouts.filter((p) => p.status === "REQUESTED").length },
-        ...(!isFinanceOnly
-          ? [
-              { id: "users", label: "Users & Counsellors", icon: <Users className="h-4 w-4" /> },
-              { id: "cms", label: "Coupons & Courses CMS", icon: <Tag className="h-4 w-4" /> },
-              { id: "settings", label: "Settings & Audit Log", icon: <Settings className="h-4 w-4" /> },
-            ]
-          : []),
+        { id: "users", label: "Users & Counsellors", icon: <Users className="h-4 w-4" /> },
+        {
+          id: "counselling",
+          label: "Counselling Requests",
+          icon: <Video className="h-4 w-4" />,
+          badge: counsellingRequests.filter((r) => ["REQUESTED", "UNDER_REVIEW", "AWAITING_ASSIGNMENT"].includes(r.status)).length || undefined,
+        },
+        { id: "cms", label: "Coupons & Courses CMS", icon: <Tag className="h-4 w-4" /> },
+        { id: "referral", label: "Referral Program", icon: <Share2 className="h-4 w-4" /> },
+        {
+          id: "support",
+          label: "Support Tickets",
+          icon: <Activity className="h-4 w-4" />,
+          badge: data.tickets.filter((t) => t.status === "OPEN").length || undefined,
+        },
+        { id: "settings", label: "Settings & Audit Log", icon: <Settings className="h-4 w-4" /> },
       ]}
     >
       {toast && (
@@ -364,6 +785,76 @@ export default function AdminPortalPage() {
             </button>
           </div>
 
+          {/* Phase 8: Wallet balances reconciled against the immutable ledger (Spec 15 & 16) */}
+          <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">Wallet Management &amp; Ledger Reconciliation</h3>
+                <p className="mt-1 text-xs text-slate-500">
+                  Every account balance is recomputed from its ledger entries. TDS withheld and net paid are derived from the ledger, never edited directly.
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <span
+                  className={`rounded-full px-3 py-1 text-[11px] font-bold ${
+                    walletInconsistentCount === 0 ? "bg-emerald-100 text-emerald-800" : "bg-red-100 text-red-700"
+                  }`}
+                >
+                  {walletInconsistentCount === 0 ? "All balances reconciled" : `${walletInconsistentCount} inconsistent`}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void loadWallets()}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 px-3 py-1.5 text-xs font-bold text-slate-700"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" /> Refresh
+                </button>
+              </div>
+            </div>
+            <div className="mt-4 overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="text-[11px] uppercase tracking-wide text-slate-400">
+                  <tr>
+                    <th className="pb-2 pr-4 font-semibold">Account</th>
+                    <th className="pb-2 pr-4 font-semibold">Pending Lien</th>
+                    <th className="pb-2 pr-4 font-semibold">Available (Main)</th>
+                    <th className="pb-2 pr-4 font-semibold">TDS Withheld</th>
+                    <th className="pb-2 pr-4 font-semibold">Lifetime</th>
+                    <th className="pb-2 pr-4 font-semibold">Paid (Net)</th>
+                    <th className="pb-2 font-semibold">Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {walletSummaries.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="py-4 text-center text-slate-400">No wallets recorded yet.</td>
+                    </tr>
+                  ) : (
+                    walletSummaries.map((w) => (
+                      <tr key={w.walletId} className="border-t border-slate-100">
+                        <td className="py-2.5 pr-4 font-mono text-[11px] font-semibold text-slate-700">{w.userId}</td>
+                        <td className="py-2.5 pr-4 text-slate-700">{inr(w.pendingLienPaise)}</td>
+                        <td className="py-2.5 pr-4 text-slate-700">{inr(w.availableMainPaise)}</td>
+                        <td className="py-2.5 pr-4 text-amber-700">{inr(w.tdsWithheldPaise)}</td>
+                        <td className="py-2.5 pr-4 text-slate-700">{inr(w.lifetimePaise)}</td>
+                        <td className="py-2.5 pr-4 text-emerald-700">{inr(w.paidNetPaise)}</td>
+                        <td className="py-2.5">
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                              w.consistent ? "bg-emerald-100 text-emerald-800" : "bg-red-100 text-red-700"
+                            }`}
+                          >
+                            {w.consistent ? "Reconciled" : "Mismatch"}
+                          </span>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
           <div className="grid gap-6 lg:grid-cols-2">
             <form onSubmit={createCommissionRule} className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-3">
               <h3 className="text-base font-bold text-slate-900">Create Versioned Commission Rule</h3>
@@ -378,7 +869,6 @@ export default function AdminPortalPage() {
                 </select>
                 <input placeholder="Target Key (e.g. GOLD)" value={ruleForm.targetKey} onChange={(e) => setRuleForm({ ...ruleForm, targetKey: e.target.value })} className="rounded-xl border border-slate-300 px-3 py-2 text-xs" />
                 <input type="number" placeholder="Commission %" value={ruleForm.percent} onChange={(e) => setRuleForm({ ...ruleForm, percent: Number(e.target.value) })} className="rounded-xl border border-slate-300 px-3 py-2 text-xs" />
-                <input type="number" placeholder="Senior Escalation Split %" value={ruleForm.escalationSplit} onChange={(e) => setRuleForm({ ...ruleForm, escalationSplit: Number(e.target.value) })} className="rounded-xl border border-slate-300 px-3 py-2 text-xs" />
               </div>
               <button type="submit" className="rounded-xl bg-[#0F213A] px-4 py-2 text-xs font-bold text-white">Save New Rule Version</button>
 
@@ -393,7 +883,16 @@ export default function AdminPortalPage() {
             </form>
 
             <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-              <h3 className="text-base font-bold text-slate-900">Payout Requests &amp; Approvals</h3>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-base font-bold text-slate-900">Payout Requests &amp; Approvals</h3>
+                <button
+                  type="button"
+                  onClick={exportPayouts}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
+                >
+                  <FileText className="h-3.5 w-3.5" /> Export CSV
+                </button>
+              </div>
               <div className="mt-4 space-y-3">
                 {data.payouts.map((p) => (
                   <div key={p.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-100 bg-slate-50 p-3.5 text-xs">
@@ -496,18 +995,29 @@ export default function AdminPortalPage() {
           <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
             <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
               <h3 className="text-base font-bold text-slate-900">Counsellor Management, KYC &amp; Tiers</h3>
-              <button type="button" onClick={recalculateTiers} className="inline-flex items-center gap-1.5 rounded-xl bg-teal-600 px-3.5 py-2 text-xs font-bold text-white">
-                <RefreshCw className="h-3.5 w-3.5" /> Run Nightly Tier Recalculation
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  value={counsellorSearch}
+                  onChange={(e) => setCounsellorSearch(e.target.value)}
+                  placeholder="Search by name or Counsellor Code"
+                  className="w-56 rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                />
+                <button type="button" onClick={recalculateTiers} className="inline-flex items-center gap-1.5 rounded-xl bg-teal-600 px-3.5 py-2 text-xs font-bold text-white">
+                  <RefreshCw className="h-3.5 w-3.5" /> Run Nightly Tier Recalculation
+                </button>
+              </div>
             </div>
             <div className="space-y-3">
-              {data.counsellors.map((c) => (
+              {filteredCounsellors.length === 0 && (
+                <p className="py-3 text-center text-xs text-slate-400">No counsellors match your search.</p>
+              )}
+              {filteredCounsellors.map((c) => (
                 <div key={c.id} className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-100 bg-slate-50 p-4 text-xs">
                   <div>
                     <div className="flex items-center gap-2 font-bold text-sm text-slate-900">
                       <span>{c.displayName}</span>
+                      {c.counsellorCode && <span className="rounded-full bg-slate-200 px-2 py-0.5 text-[10px] font-mono text-slate-700">{c.counsellorCode}</span>}
                       <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] text-amber-800">{c.tier} ({c.tierScore})</span>
-                      {c.isSenior && <span className="rounded-full bg-indigo-100 px-2 py-0.5 text-[10px] text-indigo-800">Senior</span>}
                     </div>
                     <div className="text-slate-500">KYC: {c.kycStatus} · Status: {c.onboardingStatus} · Rating: {c.averageRating}</div>
                     <div className="mt-2 flex flex-wrap gap-1.5">
@@ -529,9 +1039,6 @@ export default function AdminPortalPage() {
                     </div>
                   </div>
                   <div className="flex flex-wrap gap-2">
-                    <button type="button" onClick={() => updateCounsellor(c.id, { isSenior: !c.isSenior })} className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-bold">
-                      {c.isSenior ? "Unmark Senior" : "Mark Senior"}
-                    </button>
                     <button type="button" onClick={() => updateCounsellor(c.id, { kycStatus: "VERIFIED", onboardingStatus: "ACTIVE" })} className="rounded-lg bg-[#0F213A] px-3 py-1.5 font-bold text-white">
                       Verify KYC
                     </button>
@@ -542,7 +1049,28 @@ export default function AdminPortalPage() {
           </div>
 
           <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-            <h3 className="text-base font-bold text-slate-900">All Users (Audited Impersonation &amp; Access)</h3>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h3 className="text-base font-bold text-slate-900">All Users (Audited Impersonation &amp; Access)</h3>
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  value={userSearch}
+                  onChange={(e) => setUserSearch(e.target.value)}
+                  placeholder="Search name, mobile or role"
+                  className="w-56 rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                />
+                <select
+                  value={userStatusFilter}
+                  onChange={(e) => setUserStatusFilter(e.target.value)}
+                  className="rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                >
+                  <option value="ALL">All statuses</option>
+                  <option value="APPROVED">Approved</option>
+                  <option value="PENDING_APPROVAL">Pending approval</option>
+                  <option value="SUSPENDED">Suspended</option>
+                  <option value="INACTIVE">Inactive</option>
+                </select>
+              </div>
+            </div>
             <div className="mt-4 overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead className="border-b border-slate-200 text-slate-500">
@@ -555,7 +1083,12 @@ export default function AdminPortalPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {data.users.map((u) => (
+                  {filteredUsers.length === 0 && (
+                    <tr>
+                      <td colSpan={5} className="py-4 text-center text-slate-400">No users match your search.</td>
+                    </tr>
+                  )}
+                  {filteredUsers.map((u) => (
                     <tr key={u.id}>
                       <td className="py-2.5 font-bold text-slate-900">{u.fullName || "Unnamed"}</td>
                       <td className="py-2.5 font-mono">{u.mobile}</td>
@@ -571,6 +1104,580 @@ export default function AdminPortalPage() {
                       </td>
                     </tr>
                   ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {tab === "counselling" && (
+        <div className="space-y-6">
+          <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+            <h3 className="text-base font-bold text-slate-900">Assign a Counsellor</h3>
+            <p className="mb-4 text-xs text-slate-500">
+              Select a reviewed request, pick a target counsellor (with optional additional attendees), set the
+              appointment window, and confirm. Overlapping appointments are blocked automatically.
+            </p>
+            <form onSubmit={assignCounselling} className="space-y-3">
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label className="block">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Request</span>
+                  <select
+                    value={assignForm.requestId}
+                    onChange={async (e) => {
+                      const requestId = e.target.value;
+                      setAssignForm({
+                        requestId,
+                        targetCounsellorId: "",
+                        additionalCounsellorIds: [],
+                        startsAt: "",
+                        endsAt: "",
+                        meetingLink: "",
+                      });
+                      if (requestId) await loadEligibleCounsellors(requestId);
+                      else setEligibleCounsellors([]);
+                    }}
+                    className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                  >
+                    <option value="">Select a request</option>
+                    {counsellingRequests
+                      .filter((r) => !["COMPLETED", "CANCELLED", "REJECTED", "ASSIGNED"].includes(r.status))
+                      .map((r) => (
+                        <option key={r.id} value={r.id}>
+                          {r.memberName || r.profileId} · {r.testSlug || "Counselling"}
+                        </option>
+                      ))}
+                  </select>
+                </label>
+                <label className="block">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                    Target Counsellor
+                  </span>
+                  <select
+                    value={assignForm.targetCounsellorId}
+                    onChange={(e) => setAssignForm((f) => ({ ...f, targetCounsellorId: e.target.value }))}
+                    disabled={!assignForm.requestId}
+                    className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs disabled:bg-slate-100"
+                  >
+                    <option value="">Select counsellor</option>
+                    {eligibleCounsellors.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.displayName}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="block">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Starts At</span>
+                  <input
+                    type="datetime-local"
+                    value={assignForm.startsAt}
+                    onChange={(e) => setAssignForm((f) => ({ ...f, startsAt: e.target.value }))}
+                    className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                  />
+                </label>
+                <label className="block">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Ends At</span>
+                  <input
+                    type="datetime-local"
+                    value={assignForm.endsAt}
+                    onChange={(e) => setAssignForm((f) => ({ ...f, endsAt: e.target.value }))}
+                    className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                  />
+                </label>
+              </div>
+              {assignForm.requestId && assignForm.startsAt && assignForm.endsAt && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await loadEligibleCounsellors(assignForm.requestId, assignForm.startsAt, assignForm.endsAt);
+                    notify("ok", "Availability re-checked for the selected window.");
+                  }}
+                  className="rounded-xl border border-teal-300 bg-teal-50 px-4 py-2 text-xs font-bold text-teal-800"
+                >
+                  Re-check availability for window
+                </button>
+              )}
+              <div>
+                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                  Additional Counsellors (optional)
+                </span>
+                <div className="mt-1.5 flex flex-wrap gap-2">
+                  {eligibleCounsellors.filter((c) => c.id !== assignForm.targetCounsellorId).length === 0 ? (
+                    <span className="text-xs text-slate-400">No additional eligible counsellors.</span>
+                  ) : (
+                    eligibleCounsellors
+                      .filter((c) => c.id !== assignForm.targetCounsellorId)
+                      .map((c) => {
+                        const selected = assignForm.additionalCounsellorIds.includes(c.id);
+                        return (
+                          <button
+                            key={c.id}
+                            type="button"
+                            onClick={() =>
+                              setAssignForm((f) => ({
+                                ...f,
+                                additionalCounsellorIds: selected
+                                  ? f.additionalCounsellorIds.filter((id) => id !== c.id)
+                                  : [...f.additionalCounsellorIds, c.id],
+                              }))
+                            }
+                            className={`rounded-xl border px-3 py-1.5 text-xs font-bold ${
+                              selected
+                                ? "border-teal-400 bg-teal-600 text-white"
+                                : "border-slate-200 bg-white text-slate-700"
+                            }`}
+                          >
+                            {c.displayName}
+                          </button>
+                        );
+                      })
+                  )}
+                </div>
+              </div>
+              <label className="block">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                  Meeting Link (optional override)
+                </span>
+                <input
+                  type="url"
+                  value={assignForm.meetingLink}
+                  onChange={(e) => setAssignForm((f) => ({ ...f, meetingLink: e.target.value }))}
+                  placeholder="https://meet.google.com/..."
+                  className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                />
+              </label>
+              <button type="submit" className="rounded-xl bg-[#0F213A] px-5 py-2.5 text-xs font-bold text-white">
+                Assign &amp; Confirm Appointment
+              </button>
+            </form>
+          </div>
+
+          <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+            <h3 className="text-base font-bold text-slate-900">Counselling Requests</h3>
+            <div className="mt-4 overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead>
+                  <tr className="border-b border-slate-200 text-[10px] uppercase tracking-wider text-slate-400">
+                    <th className="py-2">Member</th>
+                    <th className="py-2">Assessment</th>
+                    <th className="py-2">Reason</th>
+                    <th className="py-2">Status</th>
+                    <th className="py-2">Appointment</th>
+                    <th className="py-2">Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {counsellingRequests.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="py-6 text-center text-slate-400">
+                        No counselling requests yet.
+                      </td>
+                    </tr>
+                  ) : (
+                    counsellingRequests.map((r) => (
+                      <tr key={r.id} className="border-b border-slate-100 align-top">
+                        <td className="py-3">
+                          <div className="font-bold text-slate-900">{r.memberName || r.profileId}</div>
+                          <div className="text-[11px] text-slate-500">{r.guardianName}</div>
+                        </td>
+                        <td className="py-3 text-slate-600">{r.testSlug || "—"}</td>
+                        <td className="max-w-[240px] py-3 text-slate-600">{r.reason}</td>
+                        <td className="py-3">
+                          <span className="rounded-full bg-slate-100 px-2.5 py-0.5 font-bold text-slate-700">
+                            {r.status.replace(/_/g, " ")}
+                          </span>
+                          {r.adminReviewNote && (
+                            <div className="mt-1 text-[11px] text-slate-400">{r.adminReviewNote}</div>
+                          )}
+                        </td>
+                        <td className="py-3 text-slate-600">
+                          {r.appointment ? (
+                            <>
+                              <div>{new Date(r.appointment.startsAt).toLocaleString("en-IN")}</div>
+                              <div className="text-[11px] text-slate-400">
+                                {r.appointment.status.replace(/_/g, " ")}
+                              </div>
+                            </>
+                          ) : (
+                            "—"
+                          )}
+                        </td>
+                        <td className="py-3">
+                          {["COMPLETED", "CANCELLED", "REJECTED", "ASSIGNED"].includes(r.status) ? (
+                            <span className="text-[11px] text-slate-400">
+                              {r.status === "ASSIGNED" ? "Assigned" : "Closed"}
+                            </span>
+                          ) : (
+                            <div className="flex flex-wrap gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => reviewCounselling(r.id, "UNDER_REVIEW")}
+                                className="rounded-lg border border-slate-200 bg-white px-2 py-1 font-bold text-slate-700"
+                              >
+                                Under Review
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => reviewCounselling(r.id, "AWAITING_ASSIGNMENT")}
+                                className="rounded-lg border border-slate-200 bg-white px-2 py-1 font-bold text-slate-700"
+                              >
+                                Awaiting
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => reviewCounselling(r.id, "REJECTED", "Not eligible for counselling")}
+                                className="rounded-lg border border-red-200 bg-white px-2 py-1 font-bold text-red-600"
+                              >
+                                Reject
+                              </button>
+                            </div>
+                          )}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+            <h3 className="text-base font-bold text-slate-900">Meeting Completion Requests</h3>
+            <p className="mb-4 text-xs text-slate-500">
+              Target counsellors submit these after a session, listing who actually attended. Approve to credit fixed
+              commissions from the immutable snapshot; reject to let the counsellor resubmit.
+            </p>
+            {completions.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-slate-300 p-6 text-center text-xs text-slate-400">
+                No completion requests submitted yet.
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {completions.map((c) => {
+                  const snap = c.commissionSnapshot;
+                  const pending = c.status === "COMPLETION_REQUESTED";
+                  return (
+                    <div key={c.id} className="rounded-2xl border border-slate-200 p-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <span className="text-sm font-bold text-slate-900">{c.memberName || "Member"}</span>
+                            {c.memberCode && (
+                              <span className="rounded-full bg-slate-100 px-2 py-0.5 font-mono text-[10px] font-bold text-slate-600">
+                                {c.memberCode}
+                              </span>
+                            )}
+                            <span className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
+                              c.status === "APPROVED" ? "bg-emerald-100 text-emerald-800"
+                                : c.status === "REJECTED" ? "bg-red-100 text-red-700"
+                                : "bg-amber-100 text-amber-800"
+                            }`}>
+                              {c.status.replace(/_/g, " ")}
+                            </span>
+                          </div>
+                          <p className="mt-0.5 text-[11px] text-slate-500">
+                            Guardian: {c.guardianName || "—"} · Target: {c.targetCounsellorName || "—"}
+                          </p>
+                          {c.appointment && (
+                            <p className="text-[11px] text-slate-400">
+                              Session {new Date(c.appointment.startsAt).toLocaleString("en-IN")}
+                            </p>
+                          )}
+                        </div>
+                        {snap && (
+                          <div className="rounded-xl bg-slate-50 px-3 py-2 text-right text-[11px] text-slate-600">
+                            <div className="font-bold text-slate-700">Rule v{snap.ruleVersion}</div>
+                            <div>Target {inr(snap.targetAmountPaise)}</div>
+                            <div>Attendee {inr(snap.attendeeAmountPaise)} each</div>
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="mt-2 text-[11px] text-slate-600">
+                        <strong>Attendees selected:</strong>{" "}
+                        {c.selectedAttendeeIds.length === 0
+                          ? "None (target only)"
+                          : c.attendees.map((a) => a.displayName).join(", ")}
+                      </div>
+                      {c.sessionNotes && (
+                        <div className="mt-1 text-[11px] text-slate-500"><strong>Notes:</strong> {c.sessionNotes}</div>
+                      )}
+
+                      {pending ? (
+                        <div className="mt-3 flex flex-wrap items-center gap-2">
+                          <input
+                            placeholder="Review note (reason if rejecting)"
+                            value={completionReview[c.id] || ""}
+                            onChange={(e) => setCompletionReview((r) => ({ ...r, [c.id]: e.target.value }))}
+                            className="min-w-[200px] flex-1 rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => reviewCompletion(c.id, "APPROVE")}
+                            className="rounded-xl bg-teal-600 px-4 py-2 text-xs font-bold text-white"
+                          >
+                            Approve &amp; Credit Commission
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => reviewCompletion(c.id, "REJECT")}
+                            className="rounded-xl border border-red-200 px-4 py-2 text-xs font-bold text-red-600"
+                          >
+                            Reject
+                          </button>
+                        </div>
+                      ) : c.adminReviewNote ? (
+                        <div className="mt-2 text-[11px] text-slate-500"><strong>Admin note:</strong> {c.adminReviewNote}</div>
+                      ) : null}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+            <h3 className="text-base font-bold text-slate-900">Counselling Commission Rules</h3>
+            <p className="mb-4 text-xs text-slate-500">
+              Fixed commission model. Each new rule creates a new version; existing appointments keep their captured
+              snapshot, so historical payouts never change.
+            </p>
+            <form onSubmit={createCounsellingCommissionRule} className="mb-4 flex flex-wrap items-end gap-3">
+              <label className="block">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Target (₹)</span>
+                <input
+                  type="number"
+                  min={0}
+                  value={ccRuleForm.targetRupees}
+                  onChange={(e) => setCcRuleForm((f) => ({ ...f, targetRupees: Number(e.target.value) }))}
+                  className="mt-1 w-28 rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                />
+              </label>
+              <label className="block">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Per Attendee (₹)</span>
+                <input
+                  type="number"
+                  min={0}
+                  value={ccRuleForm.attendeeRupees}
+                  onChange={(e) => setCcRuleForm((f) => ({ ...f, attendeeRupees: Number(e.target.value) }))}
+                  className="mt-1 w-32 rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                />
+              </label>
+              <button type="submit" className="rounded-xl bg-[#0F213A] px-4 py-2 text-xs font-bold text-white">
+                Publish New Version
+              </button>
+            </form>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead>
+                  <tr className="border-b border-slate-200 text-[10px] uppercase tracking-wider text-slate-400">
+                    <th className="py-2">Version</th>
+                    <th className="py-2">Target</th>
+                    <th className="py-2">Per Attendee</th>
+                    <th className="py-2">Effective From</th>
+                    <th className="py-2">State</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {counsellingCommissionRules.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="py-6 text-center text-slate-400">No commission rules configured.</td>
+                    </tr>
+                  ) : (
+                    [...counsellingCommissionRules]
+                      .sort((a, b) => b.version - a.version)
+                      .map((r) => (
+                        <tr key={r.id} className="border-b border-slate-100">
+                          <td className="py-2 font-bold text-slate-700">v{r.version}</td>
+                          <td className="py-2 text-slate-600">{inr(r.targetAmountPaise)}</td>
+                          <td className="py-2 text-slate-600">{inr(r.attendeeAmountPaise)}</td>
+                          <td className="py-2 text-slate-600">{fmtDate(r.effectiveFrom)}</td>
+                          <td className="py-2">
+                            <span className={`rounded-full px-2.5 py-0.5 font-bold ${
+                              r.active ? "bg-emerald-100 text-emerald-800" : "bg-slate-100 text-slate-500"
+                            }`}>
+                              {r.active ? "Active" : "Superseded"}
+                            </span>
+                          </td>
+                        </tr>
+                      ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {tab === "referral" && (
+        <div className="space-y-6">
+          <div className="rounded-2xl border border-indigo-200 bg-indigo-50 p-5">
+            <div className="flex items-center gap-2 text-sm font-bold text-indigo-900">
+              <Shield className="h-4 w-4" /> Referral Partner Lifetime Attribution
+            </div>
+            <p className="mt-1 text-xs text-indigo-800">
+              Each Guardian is attributed to exactly one Referral Partner permanently. Every qualifying purchase by
+              the Guardian or any member under it earns lifetime commission. Only Admins may correct attribution,
+              with a mandatory reason recorded in the audit log.
+            </p>
+          </div>
+
+          <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+            <h3 className="text-base font-bold text-slate-900">Referral Partner Commission Rules</h3>
+            <p className="mb-4 text-xs text-slate-500">
+              Fixed or percentage commission with a documented calculation basis. Each publish creates a new version;
+              historical purchases keep the rule version applied at the time.
+            </p>
+            <form onSubmit={createReferralRule} className="mb-4 flex flex-wrap items-end gap-3">
+              <label className="block">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Type</span>
+                <select
+                  value={referralRuleForm.type}
+                  onChange={(e) => setReferralRuleForm((f) => ({ ...f, type: e.target.value as "PERCENT" | "FIXED" }))}
+                  className="mt-1 rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                >
+                  <option value="PERCENT">Percentage (%)</option>
+                  <option value="FIXED">Fixed (₹)</option>
+                </select>
+              </label>
+              <label className="block">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                  {referralRuleForm.type === "PERCENT" ? "Percent (%)" : "Amount (₹)"}
+                </span>
+                <input
+                  type="number"
+                  min={0}
+                  value={referralRuleForm.value}
+                  onChange={(e) => setReferralRuleForm((f) => ({ ...f, value: Number(e.target.value) }))}
+                  className="mt-1 w-28 rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                />
+              </label>
+              <label className="block">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Basis</span>
+                <select
+                  value={referralRuleForm.basis}
+                  onChange={(e) =>
+                    setReferralRuleForm((f) => ({
+                      ...f,
+                      basis: e.target.value as "DISCOUNTED_AMOUNT" | "NET_EXCLUDING_TAX",
+                    }))
+                  }
+                  className="mt-1 rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                >
+                  <option value="DISCOUNTED_AMOUNT">Discounted amount (excl. tax)</option>
+                  <option value="NET_EXCLUDING_TAX">Net payable (excl. tax)</option>
+                </select>
+              </label>
+              <button type="submit" className="rounded-xl bg-[#0F213A] px-4 py-2 text-xs font-bold text-white">
+                Publish New Version
+              </button>
+            </form>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead>
+                  <tr className="border-b border-slate-200 text-[10px] uppercase tracking-wider text-slate-400">
+                    <th className="py-2">Version</th>
+                    <th className="py-2">Type</th>
+                    <th className="py-2">Value</th>
+                    <th className="py-2">Basis</th>
+                    <th className="py-2">Effective From</th>
+                    <th className="py-2">State</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {referralCommissionRules.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="py-6 text-center text-slate-400">No referral commission rules configured.</td>
+                    </tr>
+                  ) : (
+                    [...referralCommissionRules]
+                      .sort((a, b) => b.version - a.version)
+                      .map((r) => (
+                        <tr key={r.id} className="border-b border-slate-100">
+                          <td className="py-2 font-bold text-slate-700">v{r.version}</td>
+                          <td className="py-2 text-slate-600">{r.type}</td>
+                          <td className="py-2 font-bold text-slate-700">
+                            {r.type === "FIXED" ? inr(r.value) : `${r.value}%`}
+                          </td>
+                          <td className="py-2 text-slate-500">{r.basis.replace(/_/g, " ").toLowerCase()}</td>
+                          <td className="py-2 text-slate-600">{fmtDate(r.effectiveFrom)}</td>
+                          <td className="py-2">
+                            <span className={`rounded-full px-2.5 py-0.5 font-bold ${
+                              r.active ? "bg-emerald-100 text-emerald-800" : "bg-slate-100 text-slate-500"
+                            }`}>
+                              {r.active ? "Active" : "Superseded"}
+                            </span>
+                          </td>
+                        </tr>
+                      ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+            <h3 className="text-base font-bold text-slate-900">Guardian Attributions</h3>
+            <p className="mb-4 text-xs text-slate-500">
+              Correct a Guardian's permanent referral partner when required. A reason is mandatory and is recorded in the audit log.
+            </p>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead>
+                  <tr className="border-b border-slate-200 text-[10px] uppercase tracking-wider text-slate-400">
+                    <th className="py-2">Guardian</th>
+                    <th className="py-2">Mobile</th>
+                    <th className="py-2">Current Partner</th>
+                    <th className="py-2">Correct Attribution</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {referralGuardians.map((g) => {
+                    const partner = referralPartners.find((p) => p.id === g.attributedReferralPartnerId);
+                    const draft = attributionDraft[g.userId] || { partnerId: "", reason: "" };
+                    return (
+                      <tr key={g.userId} className="border-b border-slate-100 align-top">
+                        <td className="py-2.5 font-bold text-slate-800">{g.fullName || g.userId}</td>
+                        <td className="py-2.5 font-mono text-slate-500">{g.mobile}</td>
+                        <td className="py-2.5 text-slate-600">
+                          {partner ? `${partner.displayName} (${partner.partnerCode})` : "— none —"}
+                        </td>
+                        <td className="py-2.5">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <select
+                              value={draft.partnerId}
+                              onChange={(e) =>
+                                setAttributionDraft((d) => ({ ...d, [g.userId]: { ...draft, partnerId: e.target.value } }))
+                              }
+                              className="rounded-lg border border-slate-300 px-2 py-1.5 text-[11px]"
+                            >
+                              <option value="">Remove attribution</option>
+                              {referralPartners.map((p) => (
+                                <option key={p.id} value={p.id}>{p.displayName} ({p.partnerCode})</option>
+                              ))}
+                            </select>
+                            <input
+                              placeholder="Reason (mandatory)"
+                              value={draft.reason}
+                              onChange={(e) =>
+                                setAttributionDraft((d) => ({ ...d, [g.userId]: { ...draft, reason: e.target.value } }))
+                              }
+                              className="w-44 rounded-lg border border-slate-300 px-2 py-1.5 text-[11px]"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => void correctAttribution(g.userId)}
+                              className="rounded-lg bg-[#0F213A] px-3 py-1.5 text-[11px] font-bold text-white"
+                            >
+                              Apply
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -708,12 +1815,23 @@ export default function AdminPortalPage() {
           </form>
 
           <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-            <div className="flex items-center gap-2 mb-3">
-              <Activity className="h-4 w-4 text-teal-600" />
-              <h3 className="text-base font-bold text-slate-900">Immutable Audit Logs</h3>
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+              <div className="flex items-center gap-2">
+                <Activity className="h-4 w-4 text-teal-600" />
+                <h3 className="text-base font-bold text-slate-900">Immutable Audit Logs</h3>
+              </div>
+              <input
+                value={auditSearch}
+                onChange={(e) => setAuditSearch(e.target.value)}
+                placeholder="Filter by action, entity or actor"
+                className="w-56 rounded-xl border border-slate-300 px-3 py-2 text-xs"
+              />
             </div>
             <div className="max-h-80 space-y-2 overflow-y-auto text-xs">
-              {data.auditLogs.map((log) => (
+              {filteredAuditLogs.length === 0 && (
+                <p className="py-3 text-center text-slate-400">No audit entries match your filter.</p>
+              )}
+              {filteredAuditLogs.map((log) => (
                 <div key={log.id} className="rounded-xl border border-slate-100 bg-slate-50 px-3 py-2">
                   <div className="flex justify-between font-bold text-slate-900">
                     <span>{log.action}</span>
@@ -725,6 +1843,62 @@ export default function AdminPortalPage() {
                 </div>
               ))}
             </div>
+          </div>
+        </div>
+      )}
+
+      {tab === "support" && (
+        <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="text-base font-bold text-slate-900">Support Management</h3>
+              <p className="mt-1 text-xs text-slate-500">Review Guardian/Counsellor/Partner support tickets, reply, and update status.</p>
+            </div>
+            <select
+              value={ticketStatusFilter}
+              onChange={(e) => setTicketStatusFilter(e.target.value)}
+              className="rounded-xl border border-slate-300 px-3 py-2 text-xs"
+            >
+              <option value="ALL">All statuses</option>
+              <option value="OPEN">Open</option>
+              <option value="IN_PROGRESS">In progress</option>
+              <option value="RESOLVED">Resolved</option>
+            </select>
+          </div>
+          <div className="mt-4 space-y-3">
+            {filteredTickets.length === 0 && (
+              <p className="py-4 text-center text-xs text-slate-400">No support tickets found.</p>
+            )}
+            {filteredTickets.map((t) => (
+              <div key={t.id} className="rounded-xl border border-slate-100 bg-slate-50 p-4 text-xs space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="font-bold text-sm text-slate-900">{t.subject}</div>
+                  <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                    t.status === "RESOLVED" ? "bg-emerald-100 text-emerald-800"
+                      : t.status === "IN_PROGRESS" ? "bg-amber-100 text-amber-800"
+                        : "bg-red-100 text-red-700"
+                  }`}>
+                    {t.status}
+                  </span>
+                </div>
+                <p className="text-slate-600">{t.message}</p>
+                <div className="text-[11px] text-slate-400">User: {t.userId} · {fmtDate(t.createdAt)}</div>
+                {t.status !== "RESOLVED" && (
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <input
+                      value={ticketReply[t.id] || ""}
+                      onChange={(e) => setTicketReply((prev) => ({ ...prev, [t.id]: e.target.value }))}
+                      placeholder="Optional reply to the user"
+                      className="flex-1 min-w-[200px] rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                    />
+                    {t.status === "OPEN" && (
+                      <button type="button" onClick={() => updateTicket(t.id, "IN_PROGRESS")} className="rounded-xl border border-amber-300 bg-white px-3 py-2 font-bold text-amber-700">Mark In Progress</button>
+                    )}
+                    <button type="button" onClick={() => updateTicket(t.id, "RESOLVED")} className="rounded-xl bg-teal-600 px-3 py-2 font-bold text-white">Resolve</button>
+                  </div>
+                )}
+              </div>
+            ))}
           </div>
         </div>
       )}

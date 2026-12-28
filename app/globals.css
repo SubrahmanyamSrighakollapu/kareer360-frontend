@@ -4,9 +4,9 @@
 
 :root {
   color-scheme: light;
-  --disha-navy: #0f213a;
-  --disha-teal: #0d9488;
-  --disha-gold: #eab308;
+  --kareer-navy: #0f213a;
+  --kareer-teal: #0d9488;
+  --kareer-gold: #eab308;
 }
 
 * {
@@ -33,7 +33,7 @@ body {
   background-size: 18px 18px;
 }
 
-.disha-grid-bg {
+.kareer-grid-bg {
   background-image:
     linear-gradient(to right, rgba(15, 33, 58, 0.04) 1px, transparent 1px),
     linear-gradient(to bottom, rgba(15, 33, 58, 0.04) 1px, transparent 1px);

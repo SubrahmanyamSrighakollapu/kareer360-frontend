@@ -216,12 +216,12 @@ export function TrendAreaChart({
     <div className="w-full">
       <svg viewBox={`0 0 ${w} ${height}`} className="w-full overflow-visible">
         <defs>
-          <linearGradient id="dishaTrendGrad" x1="0" y1="0" x2="0" y2="1">
+          <linearGradient id="kareerTrendGrad" x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stopColor={color} stopOpacity="0.28" />
             <stop offset="100%" stopColor={color} stopOpacity="0.02" />
           </linearGradient>
         </defs>
-        <path d={areaPath} fill="url(#dishaTrendGrad)" />
+        <path d={areaPath} fill="url(#kareerTrendGrad)" />
         <path d={linePath} fill="none" stroke={color} strokeWidth={2.5} strokeLinecap="round" strokeLinejoin="round" />
         {pts.map((p, i) => (
           <g key={p.label} onMouseEnter={() => setActive(i)} onMouseLeave={() => setActive(null)} className="cursor-pointer">

@@ -58,7 +58,7 @@ export default function HomePage() {
             </Link>
             <button
               type="button"
-              onClick={() => launchDemo("MEMBER")}
+              onClick={() => launchDemo("GUARDIAN")}
               className="focus-ring inline-flex items-center gap-2 rounded-xl bg-teal-500 px-4 py-2 text-sm font-bold text-slate-950 transition hover:bg-teal-400"
             >
               Open Dashboard <ArrowRight className="h-4 w-4" />
@@ -76,7 +76,7 @@ export default function HomePage() {
         <div className="relative mx-auto grid max-w-7xl items-center gap-12 px-5 py-16 lg:grid-cols-[1.15fr_.85fr] lg:py-24">
           <div>
             <div className="inline-flex items-center gap-2 rounded-full border border-teal-400/30 bg-teal-500/10 px-3.5 py-1.5 text-xs font-bold uppercase tracking-[0.16em] text-teal-300">
-              <Compass className="h-3.5 w-3.5" /> Disha360 · Career Assessment &amp; Counselling
+              <Compass className="h-3.5 w-3.5" /> Kareer360 · Career Assessment &amp; Counselling
             </div>
             <h1 className="mt-6 text-4xl font-extrabold leading-[1.04] tracking-tight sm:text-6xl">
               Discover strengths.{" "}
@@ -115,7 +115,7 @@ export default function HomePage() {
                 <div className="text-xs text-slate-400">Versioned PDF Reports</div>
               </div>
               <div>
-                <div className="text-2xl font-extrabold text-emerald-300">6 Roles</div>
+                <div className="text-2xl font-extrabold text-emerald-300">5 Roles</div>
                 <div className="text-xs text-slate-400">Full RBAC Platform</div>
               </div>
             </div>
@@ -128,7 +128,7 @@ export default function HomePage() {
                 <p className="text-xs font-bold uppercase tracking-widest text-teal-300">
                   Live Role Workspaces
                 </p>
-                <h2 className="mt-1 text-xl font-bold">Explore any Disha360 Portal</h2>
+                <h2 className="mt-1 text-xl font-bold">Explore any Kareer360 Portal</h2>
               </div>
               <ShieldCheck className="h-6 w-6 text-teal-400" />
             </div>
@@ -136,8 +136,8 @@ export default function HomePage() {
             <div className="mt-4 grid gap-2.5">
               {[
                 {
-                  role: "MEMBER",
-                  title: "Member & Family Dashboard",
+                  role: "GUARDIAN",
+                  title: "Guardian & Family Dashboard",
                   desc: "Family profile switcher, tests, radar insights, courses & 1:1 bookings",
                   badge: "Priya & Aarav",
                 },
@@ -146,12 +146,6 @@ export default function HomePage() {
                   title: "Counsellor Portal",
                   desc: "Conversion funnel, invites, slots, notes -> Report v2, dual wallet",
                   badge: "Gold Tier · 86/100",
-                },
-                {
-                  role: "SENIOR_COUNSELLOR",
-                  title: "Senior Counsellor Escalations",
-                  desc: "Second-opinion escalation inbox, revenue splits & senior notes",
-                  badge: "Senior Advisor",
                 },
                 {
                   role: "REFERRAL_PARTNER",
@@ -220,8 +214,8 @@ export default function HomePage() {
               },
               {
                 icon: <Compass className="h-5 w-5 text-teal-600" />,
-                title: "Counselling & Senior Escalations",
-                copy: "Slot publishing, 10-min checkout holds, meeting links, counsellor notes, and second-opinion senior escalation splits.",
+                title: "Counselling & Bookings",
+                copy: "Slot publishing, 10-min checkout holds, meeting links, counsellor notes, and admin-assigned 1:1 sessions.",
               },
               {
                 icon: <Wallet className="h-5 w-5 text-emerald-600" />,
@@ -266,7 +260,7 @@ export default function HomePage() {
               href="/login"
               className="focus-ring rounded-xl bg-teal-500 px-5 py-3 text-sm font-bold text-slate-950 transition hover:bg-teal-400"
             >
-              Launch Disha360
+              Launch Kareer360
             </Link>
           </div>
         </div>

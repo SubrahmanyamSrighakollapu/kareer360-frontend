@@ -1,21 +1,18 @@
 export const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000";
 
 export type Role =
-  | "MEMBER"
+  | "GUARDIAN"
   | "COUNSELLOR"
-  | "SENIOR_COUNSELLOR"
   | "REFERRAL_PARTNER"
   | "ADMIN"
-  | "FINANCE_ADMIN"
-  | "CONTENT_ADMIN"
-  | "SUPPORT_ADMIN";
+  | "SUPER_ADMIN";
 
 export interface AuthTokens {
   accessToken: string;
   refreshToken: string;
 }
 
-const TOKEN_KEY = "disha360-auth";
+const TOKEN_KEY = "kareer360-auth";
 
 export function getStoredTokens(): AuthTokens | null {
   if (typeof window === "undefined") return null;
@@ -40,14 +37,11 @@ export function clearStoredTokens() {
 export function roleHome(role?: string): string {
   switch (role) {
     case "COUNSELLOR":
-    case "SENIOR_COUNSELLOR":
       return "/counsellor";
     case "REFERRAL_PARTNER":
       return "/partner";
     case "ADMIN":
-    case "FINANCE_ADMIN":
-    case "CONTENT_ADMIN":
-    case "SUPPORT_ADMIN":
+    case "SUPER_ADMIN":
       return "/admin";
     default:
       return "/dashboard";
@@ -56,14 +50,11 @@ export function roleHome(role?: string): string {
 
 export function roleLabel(role: string): string {
   const labels: Record<string, string> = {
-    MEMBER: "Member / Parent",
+    GUARDIAN: "Guardian",
     COUNSELLOR: "Counsellor",
-    SENIOR_COUNSELLOR: "Senior Counsellor",
     REFERRAL_PARTNER: "Referral Partner",
-    ADMIN: "Super Admin",
-    FINANCE_ADMIN: "Finance Admin",
-    CONTENT_ADMIN: "Content Admin",
-    SUPPORT_ADMIN: "Support Admin",
+    ADMIN: "Admin",
+    SUPER_ADMIN: "Super Admin",
   };
   return labels[role] || role;
 }

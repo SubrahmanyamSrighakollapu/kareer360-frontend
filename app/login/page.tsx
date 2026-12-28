@@ -117,7 +117,7 @@ export default function LoginPage() {
     }
   }
 
-  async function demoSignIn(role: string) {
+  async function demoSignIn(role: string, mobile?: string) {
     setError("");
     setLoading(true);
     try {
@@ -127,7 +127,7 @@ export default function LoginPage() {
         user: { activeRole: string };
       }>("/api/auth/demo-login", {
         method: "POST",
-        body: JSON.stringify({ role }),
+        body: JSON.stringify({ role, mobile }),
       });
       setStoredTokens({ accessToken: res.accessToken, refreshToken: res.refreshToken });
       router.push(roleHome(res.user.activeRole));
@@ -139,7 +139,7 @@ export default function LoginPage() {
   }
 
   return (
-    <div className="min-h-screen disha-grid-bg bg-[#F5F7FB] px-4 py-8">
+    <div className="min-h-screen kareer-grid-bg bg-[#F5F7FB] px-4 py-8">
       <div className="mx-auto max-w-5xl">
         <div className="flex items-center justify-between">
           <Link href="/" className="focus-ring rounded-lg">
@@ -161,7 +161,7 @@ export default function LoginPage() {
             </div>
             <h1 className="mt-4 text-3xl font-extrabold tracking-tight text-slate-900">
               {step === "MOBILE"
-                ? "Sign in to Disha360"
+                ? "Sign in to Kareer360"
                 : step === "OTP"
                   ? "Verify 6-digit OTP"
                   : "Complete your profile"}
@@ -171,7 +171,7 @@ export default function LoginPage() {
                 ? "One mobile number maps to your account. New numbers automatically create a Member account."
                 : step === "OTP"
                   ? `Enter the 6-digit code sent to +91 ${mobile}. Expires in 5 minutes.`
-                  : "A quick 30-second setup to personalise your Disha360 dashboard and reports."}
+                  : "A quick 30-second setup to personalise your Kareer360 dashboard and reports."}
             </p>
 
             {error && (
@@ -372,23 +372,24 @@ export default function LoginPage() {
 
             <div className="mt-5 space-y-2.5">
               {[
-                { role: "MEMBER", name: "Priya Sharma (Family: Aarav & Diya)", mobile: "9876543210" },
-                { role: "COUNSELLOR", name: "Dr. Ananya Rao (Gold Counsellor)", mobile: "9811112222" },
-                { role: "SENIOR_COUNSELLOR", name: "Vikram Menon (Senior Counsellor)", mobile: "9822223333" },
-                { role: "REFERRAL_PARTNER", name: "Kiran Deshmukh (EduBridge Partner)", mobile: "9833334444" },
-                { role: "ADMIN", name: "Vijay Kumar (Super Admin + 2FA)", mobile: "9900001111" },
-                { role: "FINANCE_ADMIN", name: "Neha Kulkarni (Finance RBAC)", mobile: "9900002222" },
+                { role: "GUARDIAN", name: "Priya Sharma", detail: "Guardian — Family: Aarav & Diya", mobile: "9876543210" },
+                { role: "COUNSELLOR", name: "Dr. Ananya Rao", detail: "Counsellor", mobile: "9811112222" },
+                { role: "COUNSELLOR", name: "Vikram Menon", detail: "Counsellor", mobile: "9822223333" },
+                { role: "REFERRAL_PARTNER", name: "Kiran Deshmukh", detail: "Referral Partner — EDUBRIDGE15", mobile: "9833334444" },
+                { role: "ADMIN", name: "Vijay Kumar", detail: "Super Admin — 2FA enabled", mobile: "9900001111" },
+                { role: "ADMIN", name: "Neha Kulkarni", detail: "Admin — Operations", mobile: "9900002222" },
               ].map((acc) => (
                 <button
-                  key={acc.role}
+                  key={acc.mobile}
                   type="button"
-                  onClick={() => demoSignIn(acc.role)}
+                  onClick={() => demoSignIn(acc.role, acc.mobile)}
                   disabled={loading}
                   className="focus-ring flex w-full items-center justify-between rounded-2xl border border-white/10 bg-white/5 px-4 py-3 text-left transition hover:border-teal-400/50 hover:bg-white/10"
                 >
                   <div>
                     <div className="text-sm font-bold">{acc.name}</div>
-                    <div className="mt-0.5 font-mono text-xs text-teal-300">Mobile: {acc.mobile}</div>
+                    <div className="mt-0.5 text-[11px] text-slate-300">{acc.detail}</div>
+                    <div className="mt-1 font-mono text-xs text-teal-300">Mobile: {acc.mobile}</div>
                   </div>
                   <span className="rounded-lg bg-teal-500/20 px-2.5 py-1 text-[11px] font-bold text-teal-200">
                     Enter

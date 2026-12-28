@@ -65,7 +65,7 @@ export function PortalShell({
         method: "POST",
         body: JSON.stringify({ role }),
       });
-      const raw = localStorage.getItem("disha360-auth");
+      const raw = localStorage.getItem("kareer360-auth");
       const prev = raw ? JSON.parse(raw) : {};
       setStoredTokens({ accessToken: res.accessToken, refreshToken: prev.refreshToken || "" });
       setRoleOpen(false);
@@ -305,7 +305,7 @@ export function PortalShell({
                     <div className="flex items-center gap-1 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-amber-600">
                       <ShieldAlert className="h-3 w-3" /> Sandbox Role Preview
                     </div>
-                    {["MEMBER", "COUNSELLOR", "SENIOR_COUNSELLOR", "REFERRAL_PARTNER", "ADMIN", "FINANCE_ADMIN"].map(
+                    {["GUARDIAN", "COUNSELLOR", "REFERRAL_PARTNER", "ADMIN", "SUPER_ADMIN"].map(
                       (r) => (
                         <button
                           key={r}

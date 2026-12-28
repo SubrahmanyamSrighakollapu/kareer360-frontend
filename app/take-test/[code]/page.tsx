@@ -74,7 +74,7 @@ export default function TakeTestAccessPage() {
       if (!r.ok) throw new Error(d?.error?.message || "Invalid OTP");
 
       // Store assignment-scoped session only (does not grant Guardian dashboard access)
-      localStorage.setItem("k360-session", JSON.stringify({ id: d.sessionId, token: d.sessionToken }));
+      localStorage.setItem("kareer360-session", JSON.stringify({ id: d.sessionId, token: d.sessionToken }));
       router.push(d.testSlug === "learning-styles-vak" ? "/assessment/learning-style" : "/assessment");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Verification failed");
@@ -84,7 +84,7 @@ export default function TakeTestAccessPage() {
   }
 
   return (
-    <div className="min-h-screen disha-grid-bg bg-[#F5F7FB] px-4 py-10">
+    <div className="min-h-screen kareer-grid-bg bg-[#F5F7FB] px-4 py-10">
       <div className="mx-auto max-w-lg">
         <div className="flex items-center justify-between">
           <Logo showTagline />
