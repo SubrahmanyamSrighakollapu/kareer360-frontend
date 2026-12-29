@@ -28,7 +28,10 @@ import {
   Video,
 } from "lucide-react";
 import { RadarChart, RingGauge } from "../components/Charts";
+import { DataTable } from "../components/DataTable";
+import { Modal, ModalFooter } from "../components/Modal";
 import { PortalShell } from "../components/PortalShell";
+import { useToast } from "../components/Toast";
 import { API_URL, apiFetch, fmtDate, inr } from "../lib/api";
 
 interface MemberDashboardData {
@@ -250,7 +253,12 @@ export default function MemberDashboardPage() {
   const [selectedProfileId, setSelectedProfileId] = useState<string>("");
   const [tab, setTab] = useState("home");
   const [loading, setLoading] = useState(true);
-  const [toast, setToast] = useState<{ type: "ok" | "err"; msg: string } | null>(null);
+  const toast = useToast();
+  const [memberModalOpen, setMemberModalOpen] = useState(false);
+  const [counsellingModalOpen, setCounsellingModalOpen] = useState(false);
+  const [ticketModalOpen, setTicketModalOpen] = useState(false);
+  const [remarksReport, setRemarksReport] = useState<MemberDashboardData["reports"][number] | null>(null);
+  const [lessonsCourse, setLessonsCourse] = useState<MemberDashboardData["courses"][number] | null>(null);
 
   // Add Team Member form state
   const [familyForm, setFamilyForm] = useState({
@@ -348,8 +356,8 @@ export default function MemberDashboardPage() {
   );
 
   function notify(type: "ok" | "err", msg: string) {
-    setToast({ type, msg });
-    setTimeout(() => setToast(null), 4500);
+    if (type === "ok") toast.success(msg);
+    else toast.error(msg);
   }
 
   async function addFamilyMember(e: React.FormEvent) {
@@ -369,6 +377,7 @@ export default function MemberDashboardPage() {
         guardianConsentConfirmed: true,
       });
       notify("ok", `${res.profile.fullName} added to your team.`);
+      setMemberModalOpen(false);
       setSelectedProfileId(res.profile.id);
       await load(res.profile.id);
     } catch (err) {
@@ -513,6 +522,7 @@ export default function MemberDashboardPage() {
         }),
       });
       setCounsellingForm({ assignmentId: "", reason: "" });
+      setCounsellingModalOpen(false);
       notify("ok", "Counselling request submitted. Our team will review and assign a counsellor.");
       await loadCounsellingRequests();
     } catch (err) {
@@ -579,6 +589,7 @@ export default function MemberDashboardPage() {
         body: JSON.stringify(ticketForm),
       });
       setTicketForm({ subject: "", message: "" });
+      setTicketModalOpen(false);
       notify("ok", "Support ticket created.");
       await load(selectedProfileId);
     } catch (err) {
@@ -639,18 +650,6 @@ export default function MemberDashboardPage() {
         </div>
       }
     >
-      {toast && (
-        <div
-          className={`mb-5 flex items-center justify-between rounded-2xl border px-4 py-3 text-sm font-semibold ${
-            toast.type === "ok"
-              ? "border-emerald-200 bg-emerald-50 text-emerald-800"
-              : "border-red-200 bg-red-50 text-red-800"
-          }`}
-        >
-          <span>{toast.msg}</span>
-        </div>
-      )}
-
       {/* TAB: HOME OVERVIEW */}
       {tab === "home" && (
         <div className="space-y-6">
@@ -854,191 +853,126 @@ export default function MemberDashboardPage() {
 
       {/* TAB: MEMBER MANAGEMENT */}
       {tab === "members" && (
-        <div className="grid gap-6 lg:grid-cols-[380px_1fr]">
-          {/* Add Member */}
-          <div className="h-fit rounded-2xl border border-slate-200/80 bg-white p-6 shadow-sm">
-            <div className="flex items-center gap-2">
-              <UserPlus className="h-4 w-4 text-teal-600" />
-              <h3 className="text-base font-bold text-slate-900">Add New Member</h3>
+        <div className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-sm">
+          <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="text-base font-bold text-slate-900">Team Members ({data.profiles.length})</h3>
+              <p className="text-xs text-slate-500">
+                All profiles linked to your Guardian account. Members have no login — you manage assessments &amp; counselling on their behalf.
+              </p>
             </div>
-            <p className="mt-1 text-xs text-slate-500">
-              Members do not have their own login — you manage assessments &amp; counselling on their behalf.
-            </p>
-            <form onSubmit={addFamilyMember} className="mt-4 space-y-3">
-              <input
-                required
-                placeholder="Full Name"
-                value={familyForm.fullName}
-                onChange={(e) => setFamilyForm({ ...familyForm, fullName: e.target.value })}
-                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
-              />
-              <div className="grid gap-3 sm:grid-cols-2">
-                <select
-                  value={familyForm.relationship}
-                  onChange={(e) => setFamilyForm({ ...familyForm, relationship: e.target.value })}
-                  className="rounded-xl border border-slate-300 px-3 py-2 text-sm"
-                >
-                  <option value="STUDENT">Student</option>
-                  <option value="CHILD">Child</option>
-                  <option value="FAMILY">Family Member</option>
-                  <option value="SPOUSE">Spouse</option>
-                  <option value="PARENT">Parent</option>
-                  <option value="FRIEND">Friend</option>
-                  <option value="OTHER">Other</option>
-                </select>
-                <input
-                  required
-                  type="date"
-                  value={familyForm.dateOfBirth}
-                  onChange={(e) => setFamilyForm({ ...familyForm, dateOfBirth: e.target.value })}
-                  className="rounded-xl border border-slate-300 px-3 py-2 text-sm"
-                />
-                <input
-                  required
-                  placeholder="Class / Level (e.g. Class 8)"
-                  value={familyForm.educationLevel}
-                  onChange={(e) => setFamilyForm({ ...familyForm, educationLevel: e.target.value })}
-                  className="rounded-xl border border-slate-300 px-3 py-2 text-sm"
-                />
-                <input
-                  placeholder="School / Institution"
-                  value={familyForm.institution}
-                  onChange={(e) => setFamilyForm({ ...familyForm, institution: e.target.value })}
-                  className="rounded-xl border border-slate-300 px-3 py-2 text-sm"
-                />
-                <input
-                  required
-                  placeholder="City"
-                  value={familyForm.city}
-                  onChange={(e) => setFamilyForm({ ...familyForm, city: e.target.value })}
-                  className="rounded-xl border border-slate-300 px-3 py-2 text-sm sm:col-span-2"
-                />
-              </div>
-              <label className="flex items-start gap-2.5 rounded-xl border border-teal-100 bg-teal-50/50 p-3 text-xs text-slate-700">
-                <input
-                  type="checkbox"
-                  checked={familyForm.guardianConsentConfirmed}
-                  onChange={(e) => setFamilyForm({ ...familyForm, guardianConsentConfirmed: e.target.checked })}
-                  className="mt-0.5 h-4 w-4 accent-teal-600"
-                />
-                <span>
-                  As primary account holder / guardian, I provide verifiable consent for under-18 assessment &amp; report processing under DPDP Act 2023.
-                </span>
-              </label>
-              <button
-                type="submit"
-                className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-teal-600 py-2.5 text-sm font-bold text-white hover:bg-teal-500"
-              >
-                <UserPlus className="h-4 w-4" /> Add Member
-              </button>
-            </form>
+            <button
+              type="button"
+              onClick={() => setMemberModalOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-teal-600 px-4 py-2 text-xs font-bold text-white hover:bg-teal-500"
+            >
+              <UserPlus className="h-4 w-4" /> Add Member
+            </button>
           </div>
-
-          {/* Members list */}
-          <div className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-sm">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h3 className="text-base font-bold text-slate-900">Team Members ({data.profiles.length})</h3>
-                <p className="text-xs text-slate-500">All profiles linked to your Guardian account</p>
-              </div>
-              <Users className="h-4 w-4 text-teal-600" />
-            </div>
-            <div className="mt-4 space-y-3">
-              {data.profiles.length === 0 ? (
-                <p className="rounded-xl border border-dashed border-slate-300 p-6 text-center text-xs text-slate-400">
-                  No members yet. Add your first member using the form.
-                </p>
-              ) : (
-                data.profiles.map((p) => {
-                  const comp = data.familyComparison.find((f) => f.profileId === p.id);
-                  const isActive = p.id === selectedProfileId;
-                  return (
-                    <div
-                      key={p.id}
-                      className={`rounded-xl border p-4 ${isActive ? "border-teal-400 bg-teal-50/40" : "border-slate-100 bg-slate-50/70"}`}
-                    >
-                      <div className="flex flex-wrap items-start justify-between gap-3">
-                        <div className="flex items-start gap-3">
-                          <div className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-teal-600/10 text-sm font-bold text-teal-700">
-                            {p.fullName.slice(0, 1).toUpperCase()}
-                          </div>
-                          <div>
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span className="text-sm font-bold text-slate-900">{p.fullName}</span>
-                              {isActive && (
-                                <span className="rounded-full bg-teal-600 px-2 py-0.5 text-[10px] font-bold text-white">Active</span>
-                              )}
-                              {p.isMinor && (
-                                <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">Minor</span>
-                              )}
-                            </div>
-                            <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-slate-500">
-                              <span>{p.relationship}</span>
-                              <span>·</span>
-                              <span>{p.ageBand.replace("_", " ")}</span>
-                              {p.memberCode && (
-                                <>
-                                  <span>·</span>
-                                  <span className="font-mono">{p.memberCode}</span>
-                                </>
-                              )}
-                            </div>
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-2">
-                          {!isActive && (
-                            <button
-                              type="button"
-                              onClick={() => setSelectedProfileId(p.id)}
-                              className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 hover:border-teal-500"
-                            >
-                              Set Active
-                            </button>
-                          )}
-                          {p.relationship !== "SELF" && (
-                            <button
-                              type="button"
-                              onClick={() => deactivateMember(p.id)}
-                              className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-bold text-red-700 hover:bg-red-100"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" /> Remove
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                      <div className="mt-3 grid grid-cols-2 gap-2 text-xs text-slate-600 sm:grid-cols-3">
-                        <div>
-                          <span className="text-slate-400">Education: </span>
-                          {p.educationLevel}
-                        </div>
-                        {p.institution && (
-                          <div>
-                            <span className="text-slate-400">Institution: </span>
-                            {p.institution}
-                          </div>
+          <DataTable
+            rows={data.profiles}
+            getRowKey={(p) => p.id}
+            searchableText={(p) => `${p.fullName} ${p.relationship} ${p.memberCode ?? ""} ${p.city} ${p.educationLevel}`}
+            searchPlaceholder="Search members…"
+            emptyMessage="No members yet."
+            emptyHint="Use “Add Member” to create your first profile."
+            columns={[
+              {
+                key: "member",
+                header: "Member",
+                render: (p) => (
+                  <div className="flex items-center gap-3">
+                    <div className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-teal-600/10 text-xs font-bold text-teal-700">
+                      {p.fullName.slice(0, 1).toUpperCase()}
+                    </div>
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="truncate text-sm font-bold text-slate-900">{p.fullName}</span>
+                        {p.id === selectedProfileId && (
+                          <span className="rounded-full bg-teal-600 px-2 py-0.5 text-[10px] font-bold text-white">Active</span>
                         )}
-                        <div>
-                          <span className="text-slate-400">City: </span>
-                          {p.city}
-                        </div>
+                        {p.isMinor && (
+                          <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">Minor</span>
+                        )}
                       </div>
-                      {comp && comp.topStrengths.length > 0 ? (
-                        <div className="mt-3 flex flex-wrap gap-1.5">
-                          {comp.topStrengths.map((s) => (
-                            <span key={s.label} className="rounded-lg bg-teal-50 px-2 py-0.5 text-[11px] font-semibold text-teal-800">
-                              {s.label} ({s.percent.toFixed(1)}%)
-                            </span>
-                          ))}
-                        </div>
-                      ) : (
-                        <p className="mt-2 text-xs text-slate-400">Assessment not yet taken</p>
-                      )}
+                      {p.memberCode && <div className="font-mono text-[11px] text-slate-400">{p.memberCode}</div>}
+                    </div>
+                  </div>
+                ),
+              },
+              {
+                key: "relationship",
+                header: "Relationship",
+                render: (p) => <span className="text-xs font-semibold text-slate-600">{p.relationship}</span>,
+              },
+              {
+                key: "ageBand",
+                header: "Age Band",
+                render: (p) => <span className="text-xs text-slate-600">{p.ageBand.replace("_", " ")}</span>,
+              },
+              {
+                key: "education",
+                header: "Education",
+                render: (p) => (
+                  <div className="text-xs text-slate-600">
+                    <div>{p.educationLevel}</div>
+                    {p.institution && <div className="text-[11px] text-slate-400">{p.institution}</div>}
+                  </div>
+                ),
+              },
+              {
+                key: "city",
+                header: "City",
+                render: (p) => <span className="text-xs text-slate-600">{p.city}</span>,
+              },
+              {
+                key: "strengths",
+                header: "Top Strengths",
+                render: (p) => {
+                  const comp = data.familyComparison.find((f) => f.profileId === p.id);
+                  if (!comp || comp.topStrengths.length === 0) {
+                    return <span className="text-[11px] text-slate-400">Not assessed</span>;
+                  }
+                  return (
+                    <div className="flex flex-wrap gap-1">
+                      {comp.topStrengths.slice(0, 3).map((s) => (
+                        <span key={s.label} className="rounded-lg bg-teal-50 px-2 py-0.5 text-[11px] font-semibold text-teal-800">
+                          {s.label}
+                        </span>
+                      ))}
                     </div>
                   );
-                })
-              )}
-            </div>
-          </div>
+                },
+              },
+              {
+                key: "actions",
+                header: "Actions",
+                align: "right",
+                render: (p) => (
+                  <div className="flex items-center justify-end gap-2">
+                    {p.id !== selectedProfileId && (
+                      <button
+                        type="button"
+                        onClick={() => setSelectedProfileId(p.id)}
+                        className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 hover:border-teal-500"
+                      >
+                        Set Active
+                      </button>
+                    )}
+                    {p.relationship !== "SELF" && (
+                      <button
+                        type="button"
+                        onClick={() => deactivateMember(p.id)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-bold text-red-700 hover:bg-red-100"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" /> Remove
+                      </button>
+                    )}
+                  </div>
+                ),
+              },
+            ]}
+          />
         </div>
       )}
 
@@ -1047,8 +981,8 @@ export default function MemberDashboardPage() {
         <div className="space-y-6">
           {/* Guardian Cart */}
           {data.cartItems.length > 0 && (
-            <div className="rounded-2xl border-2 border-teal-500/40 bg-white p-6 shadow-sm space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="rounded-2xl border-2 border-teal-500/40 bg-white p-6 shadow-sm">
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-2">
                   <ShoppingCart className="h-5 w-5 text-teal-600" />
                   <h3 className="text-base font-bold text-slate-900">
@@ -1060,7 +994,7 @@ export default function MemberDashboardPage() {
                     value={couponInput}
                     onChange={(e) => setCouponInput(e.target.value)}
                     placeholder="Coupon (e.g. DISHA20)"
-                    className="rounded-xl border border-slate-300 px-3 py-1.5 text-xs font-bold uppercase"
+                    className="w-40 rounded-xl border border-slate-300 px-3 py-1.5 text-xs font-bold uppercase outline-none focus:border-teal-500"
                   />
                   <button
                     type="button"
@@ -1071,31 +1005,54 @@ export default function MemberDashboardPage() {
                   </button>
                 </div>
               </div>
-              <div className="space-y-2">
-                {data.cartItems.map((ci) => {
-                  const prof = data.profiles.find((p) => p.id === ci.profileId);
-                  return (
-                    <div key={ci.id} className="flex items-center justify-between rounded-xl bg-slate-50 px-4 py-2.5 text-xs">
-                      <div>
-                        <span className="font-bold text-slate-900">{ci.title}</span>
-                        <span className="ml-2 text-slate-500">for {prof?.fullName || "Member"}</span>
-                      </div>
-                      <div className="flex items-center gap-3">
-                        <span className="font-bold text-slate-900">{inr(ci.pricePaise)}</span>
-                        <button type="button" onClick={() => removeFromCart(ci.id)} className="text-red-500 hover:text-red-700" aria-label="Remove cart item">
-                          <Trash2 className="h-4 w-4" />
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
+              <DataTable
+                rows={data.cartItems}
+                getRowKey={(ci) => ci.id}
+                emptyMessage="Your cart is empty."
+                columns={[
+                  {
+                    key: "item",
+                    header: "Item",
+                    render: (ci) => <span className="text-sm font-bold text-slate-900">{ci.title}</span>,
+                  },
+                  {
+                    key: "member",
+                    header: "For Member",
+                    render: (ci) => (
+                      <span className="text-xs text-slate-600">
+                        {data.profiles.find((p) => p.id === ci.profileId)?.fullName || "Member"}
+                      </span>
+                    ),
+                  },
+                  {
+                    key: "price",
+                    header: "Price",
+                    align: "right",
+                    render: (ci) => <span className="text-sm font-bold text-slate-900">{inr(ci.pricePaise)}</span>,
+                  },
+                  {
+                    key: "actions",
+                    header: "",
+                    align: "right",
+                    render: (ci) => (
+                      <button
+                        type="button"
+                        onClick={() => removeFromCart(ci.id)}
+                        className="text-red-500 hover:text-red-700"
+                        aria-label="Remove cart item"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    ),
+                  },
+                ]}
+              />
             </div>
           )}
 
           {/* Purchased Test Assignment Links (Guardian OTP Gated) */}
           <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-            <div className="flex items-center justify-between">
+            <div className="mb-4 flex items-center justify-between">
               <div>
                 <h3 className="text-base font-bold text-slate-900">
                   Team Assignment Access Links ({data.activeProfile?.fullName})
@@ -1106,174 +1063,235 @@ export default function MemberDashboardPage() {
               </div>
               <Link2 className="h-4 w-4 text-teal-600" />
             </div>
-            <div className="mt-4 space-y-2.5">
-              {data.testAssignments.length === 0 ? (
-                <p className="text-xs text-slate-400">No assignments purchased for this member yet. Add a test below.</p>
-              ) : (
-                data.testAssignments.map((asg) => {
-                  const link = `${typeof window !== "undefined" ? window.location.origin : ""}/take-test/${asg.accessCode}`;
-                  return (
-                    <div key={asg.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-100 bg-slate-50 p-3.5 text-xs">
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <span className="font-bold text-slate-900">{asg.testTitle}</span>
-                          <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${asg.status === "COMPLETED" ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"}`}>
-                            {asg.status}
-                          </span>
-                        </div>
-                        <div className="mt-1 font-mono text-[11px] text-teal-700">/take-test/{asg.accessCode}</div>
-                      </div>
-                      <div className="flex flex-wrap gap-2">
+            <DataTable
+              rows={data.testAssignments}
+              getRowKey={(asg) => asg.id}
+              searchableText={(asg) => `${asg.testTitle} ${asg.memberName} ${asg.status}`}
+              searchPlaceholder="Search assignments…"
+              emptyMessage="No assignments purchased for this member yet."
+              emptyHint="Add a test from the catalogue below."
+              columns={[
+                {
+                  key: "test",
+                  header: "Test",
+                  render: (asg) => (
+                    <div>
+                      <div className="text-sm font-bold text-slate-900">{asg.testTitle}</div>
+                      <div className="text-[11px] text-slate-400">for {asg.memberName}</div>
+                    </div>
+                  ),
+                },
+                {
+                  key: "status",
+                  header: "Status",
+                  render: (asg) => (
+                    <span
+                      className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
+                        asg.status === "COMPLETED" ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"
+                      }`}
+                    >
+                      {asg.status}
+                    </span>
+                  ),
+                },
+                {
+                  key: "link",
+                  header: "Access Link",
+                  render: (asg) => <span className="font-mono text-[11px] text-teal-700">/take-test/{asg.accessCode}</span>,
+                },
+                {
+                  key: "actions",
+                  header: "Actions",
+                  align: "right",
+                  render: (asg) => {
+                    const link = `${typeof window !== "undefined" ? window.location.origin : ""}/take-test/${asg.accessCode}`;
+                    return (
+                      <div className="flex items-center justify-end gap-2">
                         <button
                           type="button"
                           onClick={() => {
                             void navigator.clipboard?.writeText(link);
                             notify("ok", "Unique test link copied!");
                           }}
-                          className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-bold text-slate-700"
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
                         >
-                          <Copy className="h-3 w-3" /> Copy Link
+                          <Copy className="h-3 w-3" /> Copy
                         </button>
                         <a
                           href={`/take-test/${asg.accessCode}`}
                           target="_blank"
                           rel="noreferrer"
-                          className="inline-flex items-center gap-1 rounded-lg bg-[#0F213A] px-2.5 py-1.5 font-bold text-white"
+                          className="inline-flex items-center gap-1 rounded-lg bg-[#0F213A] px-2.5 py-1.5 text-xs font-bold text-white"
                         >
-                          <ExternalLink className="h-3 w-3" /> Open Member Link
+                          <ExternalLink className="h-3 w-3" /> Open
                         </a>
                         {asg.status === "COMPLETED" && (
                           <button
                             type="button"
                             onClick={() => {
                               setCounsellingForm((f) => ({ ...f, assignmentId: asg.id }));
-                              setTab("counselling");
+                              setCounsellingModalOpen(true);
                             }}
-                            className="rounded-lg bg-teal-600 px-2.5 py-1.5 font-bold text-white"
+                            className="rounded-lg bg-teal-600 px-2.5 py-1.5 text-xs font-bold text-white"
                           >
                             Request Counsellor
                           </button>
                         )}
                       </div>
-                    </div>
-                  );
-                })
-              )}
-            </div>
+                    );
+                  },
+                },
+              ]}
+            />
           </div>
 
-          <div className="grid gap-5 md:grid-cols-3">
-            {data.tests.map((test) => {
-              const eligible = data.activeProfile ? test.ageBands.includes(data.activeProfile.ageBand) : true;
-              const testCats = data.categories.filter((c) => test.categoryIds?.includes(c.id));
-              return (
-                <div key={test.id} className="card-smooth flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-                  <div>
-                    <div className="flex items-center justify-between">
-                      <span className="rounded-full bg-teal-50 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-teal-700">
-                        {test.category}
-                      </span>
-                      <span className="text-sm font-extrabold text-slate-900">{inr(test.pricePaise)}</span>
-                    </div>
-                    <h3 className="mt-3 text-lg font-bold text-slate-900">{test.title}</h3>
-                    <p className="mt-2 text-xs leading-relaxed text-slate-600">{test.description}</p>
-                    {testCats.length > 0 && (
-                      <div className="mt-2.5 flex flex-wrap gap-1">
-                        {testCats.map((cat) => (
-                          <span key={cat.id} className="rounded-md bg-indigo-50 px-2 py-0.5 text-[10px] font-bold text-indigo-700">
-                            {cat.name}
-                          </span>
-                        ))}
+          {/* Assessment Catalogue */}
+          <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+            <div className="mb-4 flex items-center justify-between">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">Assessment Catalogue</h3>
+                <p className="text-xs text-slate-500">
+                  Explore tests for {data.activeProfile?.fullName}. Age-eligible tests can be added to cart, purchased, or attempted.
+                </p>
+              </div>
+              <ClipboardList className="h-4 w-4 text-teal-600" />
+            </div>
+            <DataTable
+              rows={data.tests}
+              getRowKey={(t) => t.id}
+              searchableText={(t) => `${t.title} ${t.category} ${t.ageBands.join(" ")}`}
+              searchPlaceholder="Search assessments…"
+              emptyMessage="No assessments available."
+              columns={[
+                {
+                  key: "test",
+                  header: "Assessment",
+                  render: (t) => (
+                    <div>
+                      <div className="text-sm font-bold text-slate-900">{t.title}</div>
+                      <div className="text-[11px] text-slate-400">
+                        {t.category} · {t.questionCount} Qs · {t.durationMinutes} min
                       </div>
-                    )}
-                    <ul className="mt-3 space-y-1 text-xs text-slate-600">
-                      {test.benefits.map((b) => (
-                        <li key={b} className="flex items-start gap-1.5">
-                          <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-teal-600" />
-                          <span>{b}</span>
-                        </li>
-                      ))}
-                    </ul>
-                    <div className="mt-4 flex flex-wrap gap-2 text-[11px] font-semibold text-slate-500">
-                      <span className="rounded-lg bg-slate-100 px-2 py-1">{test.questionCount} Qs</span>
-                      <span className="rounded-lg bg-slate-100 px-2 py-1">{test.durationMinutes} min</span>
-                      <span className="rounded-lg bg-slate-100 px-2 py-1">{test.ageBands.join(", ")}</span>
                     </div>
-                  </div>
-
-                  <div className="mt-5 space-y-2 border-t border-slate-100 pt-4">
-                    {!eligible ? (
-                      <div className="flex items-center gap-2 rounded-xl bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800">
-                        <Lock className="h-3.5 w-3.5" /> Age band mismatch for {data.activeProfile?.fullName}
-                      </div>
-                    ) : (
-                      <div className="flex gap-2">
+                  ),
+                },
+                {
+                  key: "ageBands",
+                  header: "Age Bands",
+                  render: (t) => <span className="text-xs text-slate-600">{t.ageBands.join(", ")}</span>,
+                },
+                {
+                  key: "price",
+                  header: "Price",
+                  align: "right",
+                  render: (t) => <span className="text-sm font-extrabold text-slate-900">{inr(t.pricePaise)}</span>,
+                },
+                {
+                  key: "actions",
+                  header: "Actions",
+                  align: "right",
+                  render: (t) => {
+                    const eligible = data.activeProfile ? t.ageBands.includes(data.activeProfile.ageBand) : true;
+                    if (!eligible) {
+                      return (
+                        <span className="inline-flex items-center gap-1.5 rounded-xl bg-amber-50 px-3 py-1.5 text-[11px] font-semibold text-amber-800">
+                          <Lock className="h-3.5 w-3.5" /> Age mismatch
+                        </span>
+                      );
+                    }
+                    return (
+                      <div className="flex items-center justify-end gap-2">
                         <button
                           type="button"
-                          onClick={() => addToCart("TEST", test.id)}
-                          className="flex-1 rounded-xl border border-slate-300 py-2.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
+                          onClick={() => addToCart("TEST", t.id)}
+                          className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
                         >
-                          + Add to Cart
+                          + Cart
                         </button>
                         <button
                           type="button"
                           onClick={() =>
-                            setCheckoutItem({
-                              itemType: "TEST",
-                              referenceId: test.id,
-                              title: test.title,
-                              pricePaise: test.pricePaise,
-                            })
+                            setCheckoutItem({ itemType: "TEST", referenceId: t.id, title: t.title, pricePaise: t.pricePaise })
                           }
-                          className="flex-1 rounded-xl bg-[#0F213A] py-2.5 text-xs font-bold text-white hover:bg-[#173258]"
+                          className="rounded-lg bg-[#0F213A] px-2.5 py-1.5 text-xs font-bold text-white hover:bg-[#173258]"
                         >
                           Buy Now
                         </button>
                         <button
                           type="button"
-                          onClick={() => startAssessmentForProfile(test.slug)}
-                          className="rounded-xl border border-teal-600 px-3 py-2.5 text-xs font-bold text-teal-700 hover:bg-teal-50"
+                          onClick={() => startAssessmentForProfile(t.slug)}
+                          className="rounded-lg border border-teal-600 px-2.5 py-1.5 text-xs font-bold text-teal-700 hover:bg-teal-50"
                         >
                           Attempt
                         </button>
                       </div>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
+                    );
+                  },
+                },
+              ]}
+            />
           </div>
 
-          <h3 className="text-lg font-bold text-slate-900">Value Bundles &amp; Family Plans</h3>
-          <div className="grid gap-5 md:grid-cols-2">
-            {data.plans.map((plan) => (
-              <div key={plan.id} className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm flex flex-col justify-between">
-                <div>
-                  <div className="flex items-center justify-between">
-                    <span className="rounded-full bg-amber-50 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-amber-700">
-                      {plan.planType.replace("_", " ")}
+          {/* Value Bundles & Family Plans */}
+          <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+            <h3 className="mb-4 text-base font-bold text-slate-900">Value Bundles &amp; Family Plans</h3>
+            <DataTable
+              rows={data.plans}
+              getRowKey={(p) => p.id}
+              searchableText={(p) => `${p.name} ${p.planType}`}
+              searchPlaceholder="Search plans…"
+              emptyMessage="No plans available."
+              columns={[
+                {
+                  key: "plan",
+                  header: "Plan",
+                  render: (p) => (
+                    <div>
+                      <div className="text-sm font-bold text-slate-900">{p.name}</div>
+                      <div className="text-[11px] text-slate-400">{p.description}</div>
+                    </div>
+                  ),
+                },
+                {
+                  key: "type",
+                  header: "Type",
+                  render: (p) => (
+                    <span className="rounded-full bg-amber-50 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-amber-700">
+                      {p.planType.replace("_", " ")}
                     </span>
-                    <span className="text-xl font-extrabold text-slate-900">{inr(plan.pricePaise)}</span>
-                  </div>
-                  <h4 className="mt-3 text-lg font-bold text-slate-900">{plan.name}</h4>
-                  <p className="mt-1.5 text-xs text-slate-600">{plan.description}</p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() =>
-                    setCheckoutItem({
-                      itemType: "PLAN",
-                      referenceId: plan.id,
-                      title: plan.name,
-                      pricePaise: plan.pricePaise,
-                    })
-                  }
-                  className="mt-4 w-full rounded-xl bg-teal-600 py-2.5 text-xs font-bold text-white hover:bg-teal-500"
-                >
-                  Select Plan (Sandbox Checkout)
-                </button>
-              </div>
-            ))}
+                  ),
+                },
+                {
+                  key: "counselling",
+                  header: "Counselling",
+                  render: (p) => (
+                    <span className={`text-xs font-semibold ${p.includesCounselling ? "text-emerald-700" : "text-slate-400"}`}>
+                      {p.includesCounselling ? "Included" : "—"}
+                    </span>
+                  ),
+                },
+                {
+                  key: "price",
+                  header: "Price",
+                  align: "right",
+                  render: (p) => <span className="text-sm font-extrabold text-slate-900">{inr(p.pricePaise)}</span>,
+                },
+                {
+                  key: "actions",
+                  header: "Actions",
+                  align: "right",
+                  render: (p) => (
+                    <button
+                      type="button"
+                      onClick={() => setCheckoutItem({ itemType: "PLAN", referenceId: p.id, title: p.name, pricePaise: p.pricePaise })}
+                      className="rounded-lg bg-teal-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-teal-500"
+                    >
+                      Select Plan
+                    </button>
+                  ),
+                },
+              ]}
+            />
           </div>
         </div>
       )}
@@ -1281,94 +1299,138 @@ export default function MemberDashboardPage() {
       {/* TAB: REPORTS & INSIGHTS */}
       {tab === "reports" && (
         <div className="space-y-6">
-          <div className="grid gap-5 md:grid-cols-2">
-            {data.reports.map((rep) => (
-              <div key={rep.id} className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-                <div className="flex items-start justify-between gap-3">
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="rounded-full bg-slate-900 px-2.5 py-0.5 text-[10px] font-bold text-white">
-                        Version {rep.versionNumber}
-                      </span>
-                      {rep.includesRemarks && (
-                        <span className="rounded-full bg-teal-50 px-2.5 py-0.5 text-[10px] font-bold text-teal-700">
-                          Includes Counsellor Remarks
-                        </span>
-                      )}
-                    </div>
-                    <h3 className="mt-2 text-lg font-bold text-slate-900">
-                      {rep.kind === "PSYCHOMETRIC" ? "Psychometric Discovery Report" : "Learning Styles (VAK) Report"}
-                    </h3>
-                    <p className="text-xs text-slate-500">
-                      {rep.studentName} · Generated {fmtDate(rep.createdAt)}
-                    </p>
-                  </div>
-                  <span className="rounded-full bg-emerald-50 px-2.5 py-1 text-[10px] font-bold text-emerald-700">
-                    {rep.status}
-                  </span>
-                </div>
-
-                {rep.counsellorRemarks && (
-                  <div className="mt-4 rounded-xl border border-teal-100 bg-teal-50/60 p-3.5 text-xs">
-                    <div className="font-bold text-teal-900">
-                      Remarks by {rep.counsellorRemarks.counsellorName}
-                    </div>
-                    <p className="mt-1 text-slate-700">{rep.counsellorRemarks.summary}</p>
-                    <p className="mt-1.5 whitespace-pre-line font-medium text-slate-800">
-                      {rep.counsellorRemarks.actionPlan}
-                    </p>
-                  </div>
-                )}
-
-                <div className="mt-5 flex flex-wrap gap-2">
-                  {rep.kind === "PSYCHOMETRIC" && (
-                    <a
-                      target="_blank"
-                      rel="noreferrer"
-                      href={`${API_URL}/api/reports/${rep.id}/preview?token=${encodeURIComponent(rep.token)}`}
-                      className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 px-3.5 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"
-                    >
-                      <ExternalLink className="h-3.5 w-3.5" /> Preview HTML
-                    </a>
-                  )}
-                  <a
-                    href={`${API_URL}/api/reports/${rep.id}/download?token=${encodeURIComponent(rep.token)}`}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-[#0F213A] px-3.5 py-2 text-xs font-bold text-white hover:bg-[#173258]"
-                  >
-                    <Download className="h-3.5 w-3.5" /> Download PDF
-                  </a>
-                  <button
-                    type="button"
-                    onClick={() => toggleShare(rep.id, !rep.shareEnabled)}
-                    className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-bold ${
-                      rep.shareEnabled
-                        ? "border-teal-300 bg-teal-50 text-teal-800"
-                        : "border-slate-200 text-slate-600 hover:bg-slate-50"
-                    }`}
-                  >
-                    <Share2 className="h-3.5 w-3.5" />
-                    {rep.shareEnabled ? "Share Active" : "Enable Share Link"}
-                  </button>
-                </div>
+          <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+            <div className="mb-4 flex items-center justify-between">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">Generated Reports</h3>
+                <p className="text-xs text-slate-500">Psychometric discovery &amp; learning-styles reports for your team.</p>
               </div>
-            ))}
+              <FileText className="h-4 w-4 text-teal-600" />
+            </div>
+            <DataTable
+              rows={data.reports}
+              getRowKey={(rep) => rep.id}
+              searchableText={(rep) => `${rep.studentName} ${rep.kind} ${rep.status}`}
+              searchPlaceholder="Search reports…"
+              emptyMessage="No reports generated yet."
+              emptyHint="Complete an assessment to generate a report."
+              columns={[
+                {
+                  key: "report",
+                  header: "Report",
+                  render: (rep) => (
+                    <div>
+                      <div className="text-sm font-bold text-slate-900">
+                        {rep.kind === "PSYCHOMETRIC" ? "Psychometric Discovery Report" : "Learning Styles (VAK) Report"}
+                      </div>
+                      <div className="text-[11px] text-slate-400">Version {rep.versionNumber}</div>
+                    </div>
+                  ),
+                },
+                {
+                  key: "student",
+                  header: "Student",
+                  render: (rep) => <span className="text-xs text-slate-600">{rep.studentName}</span>,
+                },
+                {
+                  key: "remarks",
+                  header: "Remarks",
+                  render: (rep) =>
+                    rep.includesRemarks ? (
+                      <button
+                        type="button"
+                        onClick={() => setRemarksReport(rep)}
+                        className="rounded-full bg-teal-50 px-2.5 py-0.5 text-[10px] font-bold text-teal-700 hover:bg-teal-100"
+                      >
+                        View Remarks
+                      </button>
+                    ) : (
+                      <span className="text-[11px] text-slate-400">—</span>
+                    ),
+                },
+                {
+                  key: "generated",
+                  header: "Generated",
+                  render: (rep) => <span className="text-xs text-slate-600">{fmtDate(rep.createdAt)}</span>,
+                },
+                {
+                  key: "status",
+                  header: "Status",
+                  render: (rep) => (
+                    <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[10px] font-bold text-emerald-700">{rep.status}</span>
+                  ),
+                },
+                {
+                  key: "actions",
+                  header: "Actions",
+                  align: "right",
+                  render: (rep) => (
+                    <div className="flex items-center justify-end gap-2">
+                      {rep.kind === "PSYCHOMETRIC" && (
+                        <a
+                          target="_blank"
+                          rel="noreferrer"
+                          href={`${API_URL}/api/reports/${rep.id}/preview?token=${encodeURIComponent(rep.token)}`}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
+                        >
+                          <ExternalLink className="h-3 w-3" /> Preview
+                        </a>
+                      )}
+                      <a
+                        href={`${API_URL}/api/reports/${rep.id}/download?token=${encodeURIComponent(rep.token)}`}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F213A] px-2.5 py-1.5 text-xs font-bold text-white hover:bg-[#173258]"
+                      >
+                        <Download className="h-3 w-3" /> PDF
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() => toggleShare(rep.id, !rep.shareEnabled)}
+                        className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-bold ${
+                          rep.shareEnabled
+                            ? "border-teal-300 bg-teal-50 text-teal-800"
+                            : "border-slate-200 text-slate-600 hover:bg-slate-50"
+                        }`}
+                      >
+                        <Share2 className="h-3 w-3" /> {rep.shareEnabled ? "Sharing" : "Share"}
+                      </button>
+                    </div>
+                  ),
+                },
+              ]}
+            />
           </div>
 
           {latestPsych?.result && (
             <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-              <h3 className="text-base font-bold text-slate-900">Top Career Cluster Matches</h3>
-              <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                {latestPsych.result.careerRecommendations.slice(0, 8).map((c) => (
-                  <div key={c.career} className="rounded-xl border border-slate-100 bg-slate-50 p-3.5">
-                    <div className="flex items-center justify-between text-xs font-bold text-teal-700">
-                      <span>#{c.rank}</span>
-                      <span>{c.score.toFixed(1)}%</span>
-                    </div>
-                    <div className="mt-1 text-sm font-bold text-slate-900">{c.career}</div>
-                    <div className="text-[11px] text-slate-500">{c.category}</div>
-                  </div>
-                ))}
-              </div>
+              <h3 className="mb-4 text-base font-bold text-slate-900">Top Career Cluster Matches</h3>
+              <DataTable
+                rows={latestPsych.result.careerRecommendations.slice(0, 8)}
+                getRowKey={(c) => c.career}
+                emptyMessage="No career matches yet."
+                columns={[
+                  {
+                    key: "rank",
+                    header: "#",
+                    render: (c) => <span className="text-xs font-bold text-teal-700">#{c.rank}</span>,
+                  },
+                  {
+                    key: "career",
+                    header: "Career",
+                    render: (c) => <span className="text-sm font-bold text-slate-900">{c.career}</span>,
+                  },
+                  {
+                    key: "category",
+                    header: "Cluster",
+                    render: (c) => <span className="text-xs text-slate-600">{c.category}</span>,
+                  },
+                  {
+                    key: "score",
+                    header: "Match",
+                    align: "right",
+                    render: (c) => <span className="text-sm font-bold text-slate-900">{c.score.toFixed(1)}%</span>,
+                  },
+                ]}
+              />
             </div>
           )}
         </div>
@@ -1379,244 +1441,283 @@ export default function MemberDashboardPage() {
         <div className="space-y-6">
           {/* Request Counselling (Spec 10) — Admin-assigned flow */}
           <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-            <div className="flex items-center gap-2">
-              <Video className="h-4 w-4 text-teal-600" />
-              <h3 className="text-base font-bold text-slate-900">Request a Counselling Session</h3>
-            </div>
-            <p className="mt-1 text-xs text-slate-500">
-              Counselling is available for counselling-eligible, completed assessments. Submit a request and our
-              team will review it and assign a certified counsellor for you.
-            </p>
-            {eligibleCounsellingAssignments.length === 0 ? (
-              <div className="mt-4 rounded-xl border border-dashed border-slate-200 bg-slate-50 p-4 text-xs text-slate-500">
-                Complete a counselling-eligible assessment to raise a request. Only eligible, completed assessments
-                appear here.
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <div className="flex items-center gap-2">
+                  <Video className="h-4 w-4 text-teal-600" />
+                  <h3 className="text-base font-bold text-slate-900">Request a Counselling Session</h3>
+                </div>
+                <p className="mt-1 max-w-2xl text-xs text-slate-500">
+                  Counselling is available for counselling-eligible, completed assessments. Submit a request and our team will review it and assign a certified counsellor for you.
+                </p>
               </div>
-            ) : (
-              <form onSubmit={submitCounsellingRequest} className="mt-4 space-y-3">
-                <label className="block">
-                  <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                    Completed Assessment
-                  </span>
-                  <select
-                    value={counsellingForm.assignmentId}
-                    onChange={(e) => setCounsellingForm((f) => ({ ...f, assignmentId: e.target.value }))}
-                    className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm font-semibold text-slate-700 sm:max-w-md"
-                  >
-                    <option value="">Select an assessment</option>
-                    {eligibleCounsellingAssignments.map((a) => (
-                      <option key={a.id} value={a.id}>
-                        {a.testTitle} ({a.memberName})
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="block">
-                  <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                    Reason for Counselling
-                  </span>
-                  <textarea
-                    value={counsellingForm.reason}
-                    onChange={(e) => setCounsellingForm((f) => ({ ...f, reason: e.target.value }))}
-                    rows={3}
-                    placeholder="Share what you'd like the counsellor to focus on (career clarity, stream selection, study plan, etc.)"
-                    className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-700"
-                  />
-                </label>
-                <button
-                  type="submit"
-                  className="rounded-xl bg-teal-600 px-5 py-2.5 text-xs font-bold text-white hover:bg-teal-500"
-                >
-                  Submit Counselling Request
-                </button>
-              </form>
+              <button
+                type="button"
+                disabled={eligibleCounsellingAssignments.length === 0}
+                onClick={() => setCounsellingModalOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-teal-600 px-4 py-2 text-xs font-bold text-white hover:bg-teal-500 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                <Plus className="h-4 w-4" /> Request Counselling
+              </button>
+            </div>
+            {eligibleCounsellingAssignments.length === 0 && (
+              <div className="mt-4 rounded-xl border border-dashed border-slate-200 bg-slate-50 p-4 text-xs text-slate-500">
+                Complete a counselling-eligible assessment to raise a request. Only eligible, completed assessments can be requested.
+              </div>
             )}
           </div>
 
           {/* My Counselling Requests */}
           <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-            <h3 className="text-base font-bold text-slate-900">My Counselling Requests</h3>
-            <div className="mt-4 space-y-3">
-              {counsellingRequests.length === 0 ? (
-                <p className="text-xs text-slate-400">No counselling requests raised yet.</p>
-              ) : (
-                counsellingRequests.map((r) => (
-                  <div key={r.id} className="rounded-xl border border-slate-100 bg-slate-50 p-4">
-                    <div className="flex flex-wrap items-start justify-between gap-3">
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <span className="font-bold text-slate-900">{r.testSlug || "Counselling"}</span>
-                          <span className="rounded-full border bg-white px-2.5 py-0.5 text-[10px] font-bold text-slate-700">
-                            {r.status.replace(/_/g, " ")}
-                          </span>
-                        </div>
-                        <div className="mt-1 text-xs text-slate-500">Requested {fmtDate(r.createdAt)}</div>
-                        <p className="mt-1 max-w-xl text-xs text-slate-600">{r.reason}</p>
-                        {r.adminReviewNote && (
-                          <div className="mt-1 text-xs text-slate-500">Admin note: {r.adminReviewNote}</div>
-                        )}
-                      </div>
-                      <div className="flex items-center gap-2">
-                        {r.appointment?.meetingLink && (
-                          <a
-                            href={r.appointment.meetingLink}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="inline-flex items-center gap-1.5 rounded-xl bg-teal-600 px-3.5 py-2 text-xs font-bold text-white"
-                          >
-                            <Video className="h-3.5 w-3.5" /> Join Google Meet
-                          </a>
-                        )}
-                        {!["COMPLETED", "CANCELLED", "REJECTED"].includes(r.status) && (
-                          <button
-                            type="button"
-                            onClick={() => cancelCounsellingRequest(r.id)}
-                            className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-700"
-                          >
-                            Cancel
-                          </button>
-                        )}
-                      </div>
+            <h3 className="mb-4 text-base font-bold text-slate-900">My Counselling Requests</h3>
+            <DataTable
+              rows={counsellingRequests}
+              getRowKey={(r) => r.id}
+              searchableText={(r) => `${r.testSlug ?? ""} ${r.status} ${r.reason}`}
+              searchPlaceholder="Search requests…"
+              emptyMessage="No counselling requests raised yet."
+              columns={[
+                {
+                  key: "request",
+                  header: "Request",
+                  render: (r) => (
+                    <div>
+                      <div className="text-sm font-bold text-slate-900">{r.testSlug || "Counselling"}</div>
+                      <div className="text-[11px] text-slate-400">for {r.memberName || "Member"}</div>
                     </div>
-                    {r.appointment && (
-                      <div className="mt-3 border-t border-slate-200/70 pt-3 text-xs text-slate-600">
-                        Scheduled {new Date(r.appointment.startsAt).toLocaleString("en-IN")} ·{" "}
-                        <span className="font-semibold">{r.appointment.status.replace(/_/g, " ")}</span>
-                      </div>
-                    )}
-                  </div>
-                ))
-              )}
-            </div>
+                  ),
+                },
+                {
+                  key: "status",
+                  header: "Status",
+                  render: (r) => (
+                    <span className="rounded-full border bg-white px-2.5 py-0.5 text-[10px] font-bold text-slate-700">
+                      {r.status.replace(/_/g, " ")}
+                    </span>
+                  ),
+                },
+                {
+                  key: "reason",
+                  header: "Reason",
+                  render: (r) => <span className="block max-w-[220px] truncate text-xs text-slate-600">{r.reason}</span>,
+                },
+                {
+                  key: "requested",
+                  header: "Requested",
+                  render: (r) => <span className="text-xs text-slate-600">{fmtDate(r.createdAt)}</span>,
+                },
+                {
+                  key: "scheduled",
+                  header: "Scheduled",
+                  render: (r) => (
+                    <span className="text-xs text-slate-600">
+                      {r.appointment ? new Date(r.appointment.startsAt).toLocaleString("en-IN") : "—"}
+                    </span>
+                  ),
+                },
+                {
+                  key: "actions",
+                  header: "Actions",
+                  align: "right",
+                  render: (r) => (
+                    <div className="flex items-center justify-end gap-2">
+                      {r.appointment?.meetingLink && (
+                        <a
+                          href={r.appointment.meetingLink}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-teal-600 px-2.5 py-1.5 text-xs font-bold text-white"
+                        >
+                          <Video className="h-3 w-3" /> Join
+                        </a>
+                      )}
+                      {!["COMPLETED", "CANCELLED", "REJECTED"].includes(r.status) && (
+                        <button
+                          type="button"
+                          onClick={() => cancelCounsellingRequest(r.id)}
+                          className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
+                        >
+                          Cancel
+                        </button>
+                      )}
+                    </div>
+                  ),
+                },
+              ]}
+            />
           </div>
 
           <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-            <h3 className="text-base font-bold text-slate-900">Your Counselling Invitations &amp; Sessions</h3>
-            <div className="mt-4 space-y-3">
-              {data.bookings.map((b) => (
-                <div key={b.id} className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-100 bg-slate-50 p-4">
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="font-bold text-slate-900">{b.counsellorName}</span>
-                      {b.memberName && <span className="text-xs text-slate-500">for {b.memberName}</span>}
-                      <span className="rounded-full bg-white px-2.5 py-0.5 text-[10px] font-bold text-slate-700 border">
-                        {b.status}
-                      </span>
+            <h3 className="mb-4 text-base font-bold text-slate-900">Your Counselling Invitations &amp; Sessions</h3>
+            <DataTable
+              rows={data.bookings}
+              getRowKey={(b) => b.id}
+              searchableText={(b) => `${b.counsellorName} ${b.memberName ?? ""} ${b.status}`}
+              searchPlaceholder="Search sessions…"
+              emptyMessage="No counselling sessions yet."
+              columns={[
+                {
+                  key: "counsellor",
+                  header: "Counsellor",
+                  render: (b) => (
+                    <div>
+                      <div className="text-sm font-bold text-slate-900">{b.counsellorName}</div>
+                      {b.memberName && <div className="text-[11px] text-slate-400">for {b.memberName}</div>}
                     </div>
-                    <div className="mt-1 text-xs text-slate-500">{new Date(b.startsAt).toLocaleString("en-IN")}</div>
-                    {b.rejectionReason && (
-                      <div className="mt-1 text-xs text-red-600">Declined: {b.rejectionReason}</div>
-                    )}
-                  </div>
-                  <div className="flex items-center gap-2">
-                    {b.meetingLink ? (
-                      <a
-                        href={b.meetingLink}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-1.5 rounded-xl bg-teal-600 px-3.5 py-2 text-xs font-bold text-white"
-                      >
-                        <Video className="h-3.5 w-3.5" /> Join Google Meet
-                      </a>
-                    ) : (
-                      <span className="rounded-xl bg-slate-200/70 px-3 py-2 text-xs font-semibold text-slate-600">
-                        {b.status === "PENDING_COUNSELLOR"
-                          ? "Awaiting Counsellor Acceptance"
-                          : b.status === "ACCEPTED"
-                            ? "Accepted · Meet link pending"
-                            : "No Meet link"}
-                      </span>
-                    )}
-                    {b.status === "COMPLETED" && !b.rating && (
-                      <button
-                        type="button"
-                        onClick={() => setReviewDraft({ bookingId: b.id, rating: 5, comment: "" })}
-                        className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-700"
-                      >
-                        Rate Session
-                      </button>
-                    )}
-                  </div>
-                </div>
-              ))}
-            </div>
+                  ),
+                },
+                {
+                  key: "status",
+                  header: "Status",
+                  render: (b) => (
+                    <span className="rounded-full border bg-white px-2.5 py-0.5 text-[10px] font-bold text-slate-700">{b.status}</span>
+                  ),
+                },
+                {
+                  key: "scheduled",
+                  header: "Scheduled",
+                  render: (b) => (
+                    <div className="text-xs text-slate-600">
+                      <div>{new Date(b.startsAt).toLocaleString("en-IN")}</div>
+                      {b.rejectionReason && <div className="text-red-600">Declined: {b.rejectionReason}</div>}
+                    </div>
+                  ),
+                },
+                {
+                  key: "actions",
+                  header: "Actions",
+                  align: "right",
+                  render: (b) => (
+                    <div className="flex items-center justify-end gap-2">
+                      {b.meetingLink ? (
+                        <a
+                          href={b.meetingLink}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-teal-600 px-2.5 py-1.5 text-xs font-bold text-white"
+                        >
+                          <Video className="h-3 w-3" /> Join
+                        </a>
+                      ) : (
+                        <span className="rounded-lg bg-slate-100 px-2.5 py-1.5 text-[11px] font-semibold text-slate-600">
+                          {b.status === "PENDING_COUNSELLOR"
+                            ? "Awaiting acceptance"
+                            : b.status === "ACCEPTED"
+                              ? "Link pending"
+                              : "No link"}
+                        </span>
+                      )}
+                      {b.status === "COMPLETED" && !b.rating && (
+                        <button
+                          type="button"
+                          onClick={() => setReviewDraft({ bookingId: b.id, rating: 5, comment: "" })}
+                          className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
+                        >
+                          Rate
+                        </button>
+                      )}
+                    </div>
+                  ),
+                },
+              ]}
+            />
           </div>
         </div>
       )}
 
       {/* TAB: LEARNING HUB */}
       {tab === "courses" && (
-        <div className="grid gap-5 md:grid-cols-2">
-          {data.courses.map((course) => {
-            const totalLessons = course.modules.reduce((acc, m) => acc + m.lessons.length, 0);
-            const completed = course.enrolment?.completedLessons.length || 0;
-            const pct = totalLessons > 0 ? Math.round((completed / totalLessons) * 100) : 0;
-            return (
-              <div key={course.id} className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-                <div className="flex items-center justify-between">
-                  <span className="rounded-full bg-indigo-50 px-2.5 py-1 text-[10px] font-bold uppercase text-indigo-700">
-                    {course.category}
-                  </span>
+        <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+          <div className="mb-4 flex items-center justify-between">
+            <div>
+              <h3 className="text-base font-bold text-slate-900">Learning Hub</h3>
+              <p className="text-xs text-slate-500">
+                Family learning courses with module &amp; lesson progress for {data.activeProfile?.fullName}.
+              </p>
+            </div>
+            <BookOpen className="h-4 w-4 text-teal-600" />
+          </div>
+          <DataTable
+            rows={data.courses}
+            getRowKey={(course) => course.id}
+            searchableText={(course) => `${course.title} ${course.category}`}
+            searchPlaceholder="Search courses…"
+            emptyMessage="No courses available."
+            columns={[
+              {
+                key: "course",
+                header: "Course",
+                render: (course) => (
+                  <div>
+                    <div className="text-sm font-bold text-slate-900">{course.title}</div>
+                    <div className="text-[11px] text-slate-400">{course.category}</div>
+                  </div>
+                ),
+              },
+              {
+                key: "lessons",
+                header: "Lessons",
+                render: (course) => {
+                  const totalLessons = course.modules.reduce((acc, m) => acc + m.lessons.length, 0);
+                  const completed = course.enrolment?.completedLessons.length || 0;
+                  return <span className="text-xs text-slate-600">{completed}/{totalLessons}</span>;
+                },
+              },
+              {
+                key: "progress",
+                header: "Progress",
+                render: (course) => {
+                  const totalLessons = course.modules.reduce((acc, m) => acc + m.lessons.length, 0);
+                  const completed = course.enrolment?.completedLessons.length || 0;
+                  const pct = totalLessons > 0 ? Math.round((completed / totalLessons) * 100) : 0;
+                  return (
+                    <div className="w-32">
+                      <div className="h-2 overflow-hidden rounded-full bg-slate-100">
+                        <div className="h-full rounded-full bg-teal-600 transition-all" style={{ width: `${pct}%` }} />
+                      </div>
+                      <div className="mt-1 text-[11px] font-semibold text-slate-500">{pct}%</div>
+                    </div>
+                  );
+                },
+              },
+              {
+                key: "price",
+                header: "Price",
+                align: "right",
+                render: (course) => (
                   <span className="text-xs font-bold text-slate-700">
                     {course.pricePaise === 0 ? "Included" : inr(course.pricePaise)}
                   </span>
-                </div>
-                <h3 className="mt-3 text-lg font-bold text-slate-900">{course.title}</h3>
-                <p className="mt-1.5 text-xs text-slate-600">{course.description}</p>
-
-                <div className="mt-4">
-                  <div className="flex justify-between text-xs font-semibold text-slate-600">
-                    <span>Progress ({completed}/{totalLessons} lessons)</span>
-                    <span>{pct}%</span>
-                  </div>
-                  <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-slate-100">
-                    <div className="h-full rounded-full bg-teal-600 transition-all" style={{ width: `${pct}%` }} />
-                  </div>
-                </div>
-
-                <div className="mt-4 space-y-2">
-                  {course.modules.flatMap((m) =>
-                    m.lessons.map((lesson) => {
-                      const done = course.enrolment?.completedLessons.includes(lesson.id);
-                      return (
-                        <div
-                          key={lesson.id}
-                          className="flex items-center justify-between rounded-xl border border-slate-100 bg-slate-50 px-3 py-2 text-xs"
-                        >
-                          <div>
-                            <div className="font-semibold text-slate-800">{lesson.title}</div>
-                            <div className="text-[11px] text-slate-500">
-                              {lesson.contentType} · {lesson.durationMin} min
-                            </div>
-                          </div>
-                          {done ? (
-                            <span className="inline-flex items-center gap-1 font-bold text-emerald-700">
-                              <CheckCircle2 className="h-4 w-4" /> Done
-                            </span>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => completeLesson(course.id, lesson.id)}
-                              className="rounded-lg bg-[#0F213A] px-2.5 py-1 font-bold text-white"
-                            >
-                              Complete
-                            </button>
-                          )}
-                        </div>
-                      );
-                    }),
-                  )}
-                </div>
-
-                {course.enrolment?.certificateCode && (
-                  <div className="mt-4 flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-bold text-amber-900">
-                    <Award className="h-4 w-4 text-amber-600" />
-                    Certificate Earned: {course.enrolment.certificateCode}
-                  </div>
-                )}
-              </div>
-            );
-          })}
+                ),
+              },
+              {
+                key: "certificate",
+                header: "Certificate",
+                render: (course) =>
+                  course.enrolment?.certificateCode ? (
+                    <span className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-700">
+                      <Award className="h-3.5 w-3.5" /> {course.enrolment.certificateCode}
+                    </span>
+                  ) : (
+                    <span className="text-[11px] text-slate-400">—</span>
+                  ),
+              },
+              {
+                key: "actions",
+                header: "Actions",
+                align: "right",
+                render: (course) => (
+                  <button
+                    type="button"
+                    onClick={() => setLessonsCourse(course)}
+                    className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
+                  >
+                    View Lessons
+                  </button>
+                ),
+              },
+            ]}
+          />
         </div>
       )}
 
@@ -1650,125 +1751,215 @@ export default function MemberDashboardPage() {
             </div>
           </div>
 
-          <div className="grid gap-6 lg:grid-cols-2">
-            <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-              <h3 className="text-base font-bold text-slate-900">Step-Down Referral Commission Structure</h3>
-              <p className="mt-1 text-xs text-slate-500">Commission steps down per qualifying transaction of each referred user until reaching the fixed floor.</p>
-              <div className="mt-4 space-y-2">
-                {data.referralInfo.slabs.map((slab, idx) => (
-                  <div key={slab.transactionFrom} className="flex items-center justify-between rounded-xl bg-slate-50 px-4 py-2.5 text-xs font-semibold">
-                    <span>
-                      {idx === data.referralInfo.slabs.length - 1
-                        ? `Transaction #${slab.transactionFrom}+ onwards (Fixed Floor)`
-                        : `Transaction #${slab.transactionFrom}`}
-                    </span>
-                    <span className="rounded-full bg-teal-50 px-2.5 py-0.5 font-bold text-teal-800">{slab.percent}%</span>
-                  </div>
-                ))}
-              </div>
+          <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+            <h3 className="text-base font-bold text-slate-900">Step-Down Referral Commission Structure</h3>
+            <p className="mt-1 text-xs text-slate-500">Commission steps down per qualifying transaction of each referred user until reaching the fixed floor.</p>
+            <div className="mt-4 space-y-2">
+              {data.referralInfo.slabs.map((slab, idx) => (
+                <div key={slab.transactionFrom} className="flex items-center justify-between rounded-xl bg-slate-50 px-4 py-2.5 text-xs font-semibold">
+                  <span>
+                    {idx === data.referralInfo.slabs.length - 1
+                      ? `Transaction #${slab.transactionFrom}+ onwards (Fixed Floor)`
+                      : `Transaction #${slab.transactionFrom}`}
+                  </span>
+                  <span className="rounded-full bg-teal-50 px-2.5 py-0.5 font-bold text-teal-800">{slab.percent}%</span>
+                </div>
+              ))}
             </div>
+          </div>
 
-            <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-              <h3 className="text-base font-bold text-slate-900">Referral Commission History</h3>
-              <div className="mt-4 space-y-2">
-                {data.referralInfo.transactions.length === 0 ? (
-                  <p className="text-xs text-slate-400">No referral transactions yet.</p>
-                ) : (
-                  data.referralInfo.transactions.map((t) => (
-                    <div key={t.id} className="flex items-center justify-between rounded-xl bg-slate-50 px-3.5 py-2.5 text-xs">
-                      <div>
-                        <div className="font-bold text-slate-900">{t.orderNumber} (Tx #{t.transactionNumber})</div>
-                        <div className="text-slate-500">{t.commissionPct}% · {t.status}</div>
-                      </div>
-                      <span className="font-bold text-emerald-700">+{inr(t.commissionPaise)}</span>
+          <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+            <h3 className="mb-4 text-base font-bold text-slate-900">Referral Commission History</h3>
+            <DataTable
+              rows={data.referralInfo.transactions}
+              getRowKey={(t) => t.id}
+              searchableText={(t) => `${t.orderNumber} ${t.status}`}
+              searchPlaceholder="Search transactions…"
+              emptyMessage="No referral transactions yet."
+              columns={[
+                {
+                  key: "order",
+                  header: "Order",
+                  render: (t) => (
+                    <div>
+                      <div className="text-sm font-bold text-slate-900">{t.orderNumber}</div>
+                      <div className="text-[11px] text-slate-400">Tx #{t.transactionNumber}</div>
                     </div>
-                  ))
-                )}
-              </div>
-            </div>
+                  ),
+                },
+                {
+                  key: "commission",
+                  header: "Commission",
+                  render: (t) => <span className="text-xs text-slate-600">{t.commissionPct}%</span>,
+                },
+                {
+                  key: "status",
+                  header: "Status",
+                  render: (t) => <span className="text-xs font-semibold text-slate-600">{t.status}</span>,
+                },
+                {
+                  key: "amount",
+                  header: "Amount",
+                  align: "right",
+                  render: (t) => <span className="text-sm font-bold text-emerald-700">+{inr(t.commissionPaise)}</span>,
+                },
+              ]}
+            />
           </div>
         </div>
       )}
 
       {/* TAB: ORDERS, PRIVACY & SUPPORT */}
       {tab === "orders" && (
-        <div className="grid gap-6 lg:grid-cols-2">
+        <div className="space-y-6">
           <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-            <h3 className="text-base font-bold text-slate-900">Orders &amp; GST Invoices</h3>
-            <div className="mt-4 space-y-3">
-              {data.orders.map((ord) => (
-                <div key={ord.id} className="rounded-xl border border-slate-100 bg-slate-50 p-4 text-xs">
-                  <div className="flex items-center justify-between">
-                    <span className="font-bold text-slate-900">{ord.orderNumber}</span>
-                    <span className="rounded-full bg-emerald-50 px-2 py-0.5 font-bold text-emerald-700">
-                      {ord.status}
-                    </span>
-                  </div>
-                  <div className="mt-1 text-slate-500">
-                    Invoice: {ord.invoiceNumber || "Pending"} · Total {inr(ord.totalPaise)} (incl. GST {inr(ord.taxPaise)})
-                  </div>
-                  {ord.couponCode && (
-                    <div className="mt-1 font-semibold text-teal-700">
-                      Coupon {ord.couponCode}: -{inr(ord.discountPaise)}
+            <h3 className="mb-4 text-base font-bold text-slate-900">Orders &amp; GST Invoices</h3>
+            <DataTable
+              rows={data.orders}
+              getRowKey={(ord) => ord.id}
+              searchableText={(ord) => `${ord.orderNumber} ${ord.status} ${ord.invoiceNumber ?? ""}`}
+              searchPlaceholder="Search orders…"
+              emptyMessage="No orders yet."
+              columns={[
+                {
+                  key: "order",
+                  header: "Order",
+                  render: (ord) => (
+                    <div>
+                      <div className="text-sm font-bold text-slate-900">{ord.orderNumber}</div>
+                      <div className="text-[11px] text-slate-400">{fmtDate(ord.createdAt)}</div>
                     </div>
-                  )}
-                </div>
-              ))}
-            </div>
+                  ),
+                },
+                {
+                  key: "invoice",
+                  header: "Invoice",
+                  render: (ord) => <span className="text-xs text-slate-600">{ord.invoiceNumber || "Pending"}</span>,
+                },
+                {
+                  key: "status",
+                  header: "Status",
+                  render: (ord) => (
+                    <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[10px] font-bold text-emerald-700">{ord.status}</span>
+                  ),
+                },
+                {
+                  key: "gst",
+                  header: "GST",
+                  align: "right",
+                  render: (ord) => <span className="text-xs text-slate-600">{inr(ord.taxPaise)}</span>,
+                },
+                {
+                  key: "discount",
+                  header: "Discount",
+                  align: "right",
+                  render: (ord) =>
+                    ord.discountPaise > 0 ? (
+                      <span className="text-xs font-semibold text-teal-700">-{inr(ord.discountPaise)}</span>
+                    ) : (
+                      <span className="text-xs text-slate-400">—</span>
+                    ),
+                },
+                {
+                  key: "total",
+                  header: "Total",
+                  align: "right",
+                  render: (ord) => <span className="text-sm font-bold text-slate-900">{inr(ord.totalPaise)}</span>,
+                },
+              ]}
+            />
           </div>
 
-          <div className="space-y-6">
+          <div className="grid gap-6 lg:grid-cols-2">
             <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-              <h3 className="text-base font-bold text-slate-900">DPDP Privacy &amp; Guardian Consent</h3>
-              <p className="mt-1 text-xs text-slate-500">
-                Download your personal &amp; family records or inspect verified minor consent timestamps.
-              </p>
-              <a
-                href={`${API_URL}/api/member/privacy/export`}
-                onClick={async (e) => {
-                  e.preventDefault();
-                  const exported = await apiFetch("/api/member/privacy/export");
-                  const blob = new Blob([JSON.stringify(exported, null, 2)], { type: "application/json" });
-                  const url = URL.createObjectURL(blob);
-                  const a = document.createElement("a");
-                  a.href = url;
-                  a.download = "kareer360-my-data.json";
-                  a.click();
-                }}
-                className="mt-3 inline-flex items-center gap-2 rounded-xl border border-slate-300 px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"
-              >
-                <Download className="h-3.5 w-3.5" /> Download My Data (JSON)
-              </a>
-              <div className="mt-4 space-y-2">
-                {data.guardianConsents.map((gc) => (
-                  <div key={gc.id} className="rounded-xl bg-slate-50 px-3 py-2 text-xs text-slate-600">
-                    Consent by <strong>{gc.guardianName}</strong> ({gc.policyVersion}) · {fmtDate(gc.consentedAt)}
-                  </div>
-                ))}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-base font-bold text-slate-900">DPDP Privacy &amp; Guardian Consent</h3>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const exported = await apiFetch("/api/member/privacy/export");
+                    const blob = new Blob([JSON.stringify(exported, null, 2)], { type: "application/json" });
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement("a");
+                    a.href = url;
+                    a.download = "kareer360-my-data.json";
+                    a.click();
+                  }}
+                  className="inline-flex items-center gap-2 rounded-xl border border-slate-300 px-3.5 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"
+                >
+                  <Download className="h-3.5 w-3.5" /> Download My Data (JSON)
+                </button>
+              </div>
+              <p className="mt-1 text-xs text-slate-500">Verified minor consent timestamps for your Guardian account.</p>
+              <div className="mt-4">
+                <DataTable
+                  rows={data.guardianConsents}
+                  getRowKey={(gc) => gc.id}
+                  emptyMessage="No consent records yet."
+                  columns={[
+                    {
+                      key: "guardian",
+                      header: "Guardian",
+                      render: (gc) => <span className="text-sm font-bold text-slate-900">{gc.guardianName}</span>,
+                    },
+                    {
+                      key: "policy",
+                      header: "Policy",
+                      render: (gc) => <span className="text-xs text-slate-600">{gc.policyVersion}</span>,
+                    },
+                    {
+                      key: "date",
+                      header: "Consented",
+                      render: (gc) => <span className="text-xs text-slate-600">{fmtDate(gc.consentedAt)}</span>,
+                    },
+                  ]}
+                />
               </div>
             </div>
 
-            <form onSubmit={submitTicket} className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-3">
-              <h3 className="text-base font-bold text-slate-900">Help &amp; Support Ticket</h3>
-              <input
-                required
-                placeholder="Subject"
-                value={ticketForm.subject}
-                onChange={(e) => setTicketForm({ ...ticketForm, subject: e.target.value })}
-                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs outline-none focus:border-teal-600"
-              />
-              <textarea
-                required
-                rows={3}
-                placeholder="Describe your question or issue..."
-                value={ticketForm.message}
-                onChange={(e) => setTicketForm({ ...ticketForm, message: e.target.value })}
-                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs outline-none focus:border-teal-600"
-              />
-              <button type="submit" className="rounded-xl bg-[#0F213A] px-4 py-2 text-xs font-bold text-white">
-                Submit Ticket
-              </button>
-            </form>
+            <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-base font-bold text-slate-900">Help &amp; Support</h3>
+                  <p className="mt-1 text-xs text-slate-500">Raise a support ticket and our team will get back to you.</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setTicketModalOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#0F213A] px-4 py-2 text-xs font-bold text-white hover:bg-[#173258]"
+                >
+                  <Plus className="h-4 w-4" /> New Ticket
+                </button>
+              </div>
+              <div className="mt-4">
+                <DataTable
+                  rows={data.tickets}
+                  getRowKey={(t) => t.id}
+                  searchableText={(t) => `${t.subject} ${t.status}`}
+                  searchPlaceholder="Search tickets…"
+                  emptyMessage="No support tickets yet."
+                  columns={[
+                    {
+                      key: "subject",
+                      header: "Subject",
+                      render: (t) => <span className="text-sm font-bold text-slate-900">{t.subject}</span>,
+                    },
+                    {
+                      key: "status",
+                      header: "Status",
+                      render: (t) => (
+                        <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[10px] font-bold text-slate-700">{t.status}</span>
+                      ),
+                    },
+                    {
+                      key: "created",
+                      header: "Created",
+                      render: (t) => <span className="text-xs text-slate-600">{fmtDate(t.createdAt)}</span>,
+                    },
+                  ]}
+                />
+              </div>
+            </div>
           </div>
         </div>
       )}
@@ -1910,6 +2101,313 @@ export default function MemberDashboardPage() {
           </form>
         </div>
       )}
+      {/* MODAL: ADD MEMBER */}
+      <Modal
+        open={memberModalOpen}
+        onClose={() => setMemberModalOpen(false)}
+        title="Add Team Member"
+        subtitle="Members have no login — you manage their assessments & counselling on their behalf."
+        size="lg"
+      >
+        <form onSubmit={addFamilyMember} className="space-y-4">
+          <div className="grid gap-4 sm:grid-cols-2">
+            <label className="block">
+              <span className="mb-1.5 block text-xs font-bold text-slate-700">Full Name</span>
+              <input
+                required
+                value={familyForm.fullName}
+                onChange={(e) => setFamilyForm({ ...familyForm, fullName: e.target.value })}
+                placeholder="e.g. Aarav Sharma"
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-teal-500"
+              />
+            </label>
+            <label className="block">
+              <span className="mb-1.5 block text-xs font-bold text-slate-700">Relationship</span>
+              <select
+                value={familyForm.relationship}
+                onChange={(e) => setFamilyForm({ ...familyForm, relationship: e.target.value })}
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-teal-500"
+              >
+                {["SELF", "CHILD", "SPOUSE", "PARENT", "FAMILY", "FRIEND", "STUDENT", "OTHER"].map((r) => (
+                  <option key={r} value={r}>
+                    {r}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="block">
+              <span className="mb-1.5 block text-xs font-bold text-slate-700">Date of Birth</span>
+              <input
+                type="date"
+                required
+                value={familyForm.dateOfBirth}
+                onChange={(e) => setFamilyForm({ ...familyForm, dateOfBirth: e.target.value })}
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-teal-500"
+              />
+            </label>
+            <label className="block">
+              <span className="mb-1.5 block text-xs font-bold text-slate-700">Class / Level</span>
+              <input
+                required
+                value={familyForm.educationLevel}
+                onChange={(e) => setFamilyForm({ ...familyForm, educationLevel: e.target.value })}
+                placeholder="e.g. Class 8"
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-teal-500"
+              />
+            </label>
+            <label className="block">
+              <span className="mb-1.5 block text-xs font-bold text-slate-700">Institution</span>
+              <input
+                value={familyForm.institution}
+                onChange={(e) => setFamilyForm({ ...familyForm, institution: e.target.value })}
+                placeholder="School / College (optional)"
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-teal-500"
+              />
+            </label>
+            <label className="block">
+              <span className="mb-1.5 block text-xs font-bold text-slate-700">City</span>
+              <input
+                required
+                value={familyForm.city}
+                onChange={(e) => setFamilyForm({ ...familyForm, city: e.target.value })}
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-teal-500"
+              />
+            </label>
+          </div>
+          <label className="flex items-start gap-2.5 rounded-xl bg-slate-50 p-3">
+            <input
+              type="checkbox"
+              checked={familyForm.guardianConsentConfirmed}
+              onChange={(e) => setFamilyForm({ ...familyForm, guardianConsentConfirmed: e.target.checked })}
+              className="mt-0.5 h-4 w-4 rounded border-slate-300 accent-teal-600"
+            />
+            <span className="text-xs text-slate-600">
+              I confirm I am the parent / legal guardian and consent to processing this member&apos;s data under the DPDP Act
+              (required for minors).
+            </span>
+          </label>
+          <ModalFooter>
+            <button
+              type="button"
+              onClick={() => setMemberModalOpen(false)}
+              className="rounded-xl px-4 py-2 text-xs font-bold text-slate-500 hover:bg-slate-100"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[#0F213A] px-4 py-2 text-xs font-bold text-white hover:bg-[#173258]"
+            >
+              <UserPlus className="h-4 w-4" /> Add Member
+            </button>
+          </ModalFooter>
+        </form>
+      </Modal>
+
+      {/* MODAL: REQUEST COUNSELLING */}
+      <Modal
+        open={counsellingModalOpen}
+        onClose={() => setCounsellingModalOpen(false)}
+        title="Request 1:1 Counselling"
+        subtitle="Our team reviews your request and assigns a certified counsellor."
+        size="md"
+      >
+        <form onSubmit={submitCounsellingRequest} className="space-y-4">
+          <label className="block">
+            <span className="mb-1.5 block text-xs font-bold text-slate-700">Completed Assessment</span>
+            <select
+              required
+              value={counsellingForm.assignmentId}
+              onChange={(e) => setCounsellingForm({ ...counsellingForm, assignmentId: e.target.value })}
+              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-teal-500"
+            >
+              <option value="">Select an assessment…</option>
+              {eligibleCounsellingAssignments.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.memberName} · {a.testTitle}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="block">
+            <span className="mb-1.5 block text-xs font-bold text-slate-700">Reason for Counselling</span>
+            <textarea
+              required
+              rows={4}
+              value={counsellingForm.reason}
+              onChange={(e) => setCounsellingForm({ ...counsellingForm, reason: e.target.value })}
+              placeholder="What would you like to discuss with the counsellor?"
+              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-teal-500"
+            />
+          </label>
+          <ModalFooter>
+            <button
+              type="button"
+              onClick={() => setCounsellingModalOpen(false)}
+              className="rounded-xl px-4 py-2 text-xs font-bold text-slate-500 hover:bg-slate-100"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-teal-600 px-4 py-2 text-xs font-bold text-white hover:bg-teal-700"
+            >
+              <Video className="h-4 w-4" /> Submit Request
+            </button>
+          </ModalFooter>
+        </form>
+      </Modal>
+
+      {/* MODAL: NEW SUPPORT TICKET */}
+      <Modal
+        open={ticketModalOpen}
+        onClose={() => setTicketModalOpen(false)}
+        title="New Support Ticket"
+        subtitle="Describe your issue and our team will get back to you."
+        size="md"
+      >
+        <form onSubmit={submitTicket} className="space-y-4">
+          <label className="block">
+            <span className="mb-1.5 block text-xs font-bold text-slate-700">Subject</span>
+            <input
+              required
+              value={ticketForm.subject}
+              onChange={(e) => setTicketForm({ ...ticketForm, subject: e.target.value })}
+              placeholder="Brief summary of the issue"
+              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-teal-500"
+            />
+          </label>
+          <label className="block">
+            <span className="mb-1.5 block text-xs font-bold text-slate-700">Message</span>
+            <textarea
+              required
+              rows={4}
+              value={ticketForm.message}
+              onChange={(e) => setTicketForm({ ...ticketForm, message: e.target.value })}
+              placeholder="Share the details so we can help you faster."
+              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-teal-500"
+            />
+          </label>
+          <ModalFooter>
+            <button
+              type="button"
+              onClick={() => setTicketModalOpen(false)}
+              className="rounded-xl px-4 py-2 text-xs font-bold text-slate-500 hover:bg-slate-100"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[#0F213A] px-4 py-2 text-xs font-bold text-white hover:bg-[#173258]"
+            >
+              <Plus className="h-4 w-4" /> Create Ticket
+            </button>
+          </ModalFooter>
+        </form>
+      </Modal>
+
+      {/* MODAL: COUNSELLOR REMARKS */}
+      <Modal
+        open={!!remarksReport}
+        onClose={() => setRemarksReport(null)}
+        title="Counsellor Remarks"
+        subtitle={remarksReport ? `${remarksReport.studentName} · v${remarksReport.versionNumber}` : undefined}
+        size="md"
+      >
+        {remarksReport?.counsellorRemarks ? (
+          <div className="space-y-3">
+            <div className="rounded-xl bg-slate-50 p-3">
+              <div className="text-[10px] font-bold uppercase tracking-wide text-slate-400">Counsellor</div>
+              <div className="text-sm font-bold text-slate-900">{remarksReport.counsellorRemarks.counsellorName}</div>
+            </div>
+            <div>
+              <div className="text-[10px] font-bold uppercase tracking-wide text-slate-400">Summary</div>
+              <p className="mt-1 text-sm text-slate-700">{remarksReport.counsellorRemarks.summary}</p>
+            </div>
+            <div>
+              <div className="text-[10px] font-bold uppercase tracking-wide text-slate-400">Action Plan</div>
+              <p className="mt-1 text-sm text-slate-700">{remarksReport.counsellorRemarks.actionPlan}</p>
+            </div>
+            <div>
+              <div className="text-[10px] font-bold uppercase tracking-wide text-slate-400">Remarks</div>
+              <p className="mt-1 text-sm text-slate-700">{remarksReport.counsellorRemarks.remarks}</p>
+            </div>
+            <ModalFooter>
+              <button
+                type="button"
+                onClick={() => setRemarksReport(null)}
+                className="rounded-xl bg-[#0F213A] px-4 py-2 text-xs font-bold text-white hover:bg-[#173258]"
+              >
+                Close
+              </button>
+            </ModalFooter>
+          </div>
+        ) : (
+          <p className="text-sm text-slate-500">No counsellor remarks available for this report yet.</p>
+        )}
+      </Modal>
+
+      {/* MODAL: COURSE LESSONS */}
+      <Modal
+        open={!!lessonsCourse}
+        onClose={() => setLessonsCourse(null)}
+        title={lessonsCourse?.title ?? "Course"}
+        subtitle={
+          lessonsCourse
+            ? `${lessonsCourse.modules.reduce((n, m) => n + m.lessons.length, 0)} lessons · ${lessonsCourse.category}`
+            : undefined
+        }
+        size="lg"
+      >
+        {lessonsCourse ? (
+          <div className="space-y-4">
+            {lessonsCourse.modules.map((m) => (
+              <div key={m.id} className="rounded-2xl border border-slate-200 p-4">
+                <h4 className="mb-3 text-sm font-bold text-slate-900">{m.title}</h4>
+                <div className="space-y-2">
+                  {m.lessons.map((l) => {
+                    const done = lessonsCourse.enrolment?.completedLessons?.includes(l.id) ?? false;
+                    return (
+                      <div
+                        key={l.id}
+                        className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-slate-50 px-3 py-2"
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2 text-sm font-semibold text-slate-800">
+                            {done ? (
+                              <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+                            ) : (
+                              <BookOpen className="h-4 w-4 shrink-0 text-slate-400" />
+                            )}
+                            {l.title}
+                          </div>
+                          <div className="pl-6 text-[11px] text-slate-400">
+                            {l.contentType} · {l.durationMin} min
+                          </div>
+                        </div>
+                        {!done && (
+                          <button
+                            type="button"
+                            onClick={() => completeLesson(lessonsCourse.id, l.id)}
+                            className="shrink-0 rounded-lg bg-teal-600 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-teal-700"
+                          >
+                            Mark Done
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
+            {lessonsCourse.enrolment?.certificateCode && (
+              <div className="flex items-center gap-2 rounded-xl bg-amber-50 px-3 py-2.5 text-sm font-bold text-amber-800">
+                <Award className="h-4 w-4" /> Certificate: {lessonsCourse.enrolment.certificateCode}
+              </div>
+            )}
+          </div>
+        ) : null}
+      </Modal>
     </PortalShell>
   );
 }

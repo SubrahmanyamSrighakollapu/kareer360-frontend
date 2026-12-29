@@ -12,6 +12,8 @@ import {
   Eye,
   FileText,
   Landmark,
+  Pencil,
+  Plus,
   RefreshCw,
   Settings,
   Share2,
@@ -22,6 +24,9 @@ import {
 } from "lucide-react";
 import { TrendAreaChart } from "../components/Charts";
 import { PortalShell } from "../components/PortalShell";
+import { DataTable, type Column } from "../components/DataTable";
+import { Modal, ModalFooter } from "../components/Modal";
+import { useToast } from "../components/Toast";
 import { apiFetch, fmtDate, inr, roleHome, setStoredTokens } from "../lib/api";
 
 interface AdminDashboardData {
@@ -192,7 +197,7 @@ export default function AdminPortalPage() {
   } | null>(null);
   const [data, setData] = useState<AdminDashboardData | null>(null);
   const [tab, setTab] = useState("analytics");
-  const [toast, setToast] = useState<{ type: "ok" | "err"; msg: string } | null>(null);
+  const { notify } = useToast();
 
   // Forms
   const [couponForm, setCouponForm] = useState({ code: "", discountType: "PERCENT", value: 15 });
@@ -206,6 +211,23 @@ export default function AdminPortalPage() {
   const [ruleForm, setRuleForm] = useState({ scope: "GLOBAL", targetKey: "", percent: 22 });
   const [catForm, setCatForm] = useState({ name: "", description: "" });
   const [settingsDraft, setSettingsDraft] = useState<AdminDashboardData["settings"] | null>(null);
+
+  // Popup modal visibility (create/edit/action forms)
+  const [commissionRuleModal, setCommissionRuleModal] = useState(false);
+  const [payoutDecisionId, setPayoutDecisionId] = useState<string | null>(null);
+  const [assignModal, setAssignModal] = useState(false);
+  const [ccRuleModal, setCcRuleModal] = useState(false);
+  const [completionModalId, setCompletionModalId] = useState<string | null>(null);
+  const [referralRuleModal, setReferralRuleModal] = useState(false);
+  const [attributionModalId, setAttributionModalId] = useState<string | null>(null);
+  const [couponModal, setCouponModal] = useState(false);
+  const [courseModal, setCourseModal] = useState(false);
+  const [categoryModal, setCategoryModal] = useState(false);
+  const [testMappingModalId, setTestMappingModalId] = useState<string | null>(null);
+  const [settingsModal, setSettingsModal] = useState(false);
+  const [userStatusModalId, setUserStatusModalId] = useState<string | null>(null);
+  const [counsellorModalId, setCounsellorModalId] = useState<string | null>(null);
+  const [ticketModalId, setTicketModalId] = useState<string | null>(null);
 
   // Counselling request review & assignment (Spec 10/11)
   const [counsellingRequests, setCounsellingRequests] = useState<AdminCounsellingRequest[]>([]);
@@ -242,11 +264,8 @@ export default function AdminPortalPage() {
   const [walletSummaries, setWalletSummaries] = useState<AdminWalletSummary[]>([]);
   const [walletInconsistentCount, setWalletInconsistentCount] = useState(0);
 
-  // Phase 9: search, filters & reporting (Spec 20/24)
-  const [userSearch, setUserSearch] = useState("");
+  // Phase 9: filters & reporting (Spec 20/24). Free-text search is handled by DataTable.
   const [userStatusFilter, setUserStatusFilter] = useState("ALL");
-  const [counsellorSearch, setCounsellorSearch] = useState("");
-  const [auditSearch, setAuditSearch] = useState("");
   const [ticketStatusFilter, setTicketStatusFilter] = useState("ALL");
   const [ticketReply, setTicketReply] = useState<Record<string, string>>({});
 
@@ -468,11 +487,6 @@ export default function AdminPortalPage() {
     }
   }
 
-  function notify(type: "ok" | "err", msg: string) {
-    setToast({ type, msg });
-    setTimeout(() => setToast(null), 4500);
-  }
-
   async function toggleUserStatus(userId: string, current: string) {
     await apiFetch(`/api/admin/users/${userId}`, {
       method: "PATCH",
@@ -644,32 +658,267 @@ export default function AdminPortalPage() {
     return <div className="grid min-h-screen place-items-center bg-[#F5F7FB] text-slate-600">Loading Admin Control Plane...</div>;
   }
 
-  // Phase 9: derived filtered/searched lists (Spec 20/24).
-  const filteredCounsellors = data.counsellors.filter((c) => {
-    const q = counsellorSearch.trim().toLowerCase();
-    if (!q) return true;
-    return c.displayName.toLowerCase().includes(q) || (c.counsellorCode || "").toLowerCase().includes(q);
-  });
-  const filteredUsers = data.users.filter((u) => {
-    if (userStatusFilter !== "ALL" && u.status !== userStatusFilter) return false;
-    const q = userSearch.trim().toLowerCase();
-    if (!q) return true;
-    return (
-      (u.fullName || "").toLowerCase().includes(q) ||
-      u.mobile.includes(q) ||
-      u.roles.join(",").toLowerCase().includes(q)
-    );
-  });
-  const filteredAuditLogs = data.auditLogs.filter((log) => {
-    const q = auditSearch.trim().toLowerCase();
-    if (!q) return true;
-    return (
-      log.action.toLowerCase().includes(q) ||
-      log.entityType.toLowerCase().includes(q) ||
-      (log.actorName || "").toLowerCase().includes(q)
-    );
-  });
+  // Phase 9: derived filtered lists for the status dropdowns (Spec 20/24). Free-text search is handled by DataTable.
+  const filteredUsers = data.users.filter((u) => userStatusFilter === "ALL" || u.status === userStatusFilter);
   const filteredTickets = data.tickets.filter((t) => ticketStatusFilter === "ALL" || t.status === ticketStatusFilter);
+  const selectedUser = data.users.find((u) => u.id === userStatusModalId) || null;
+  const selectedCounsellor = data.counsellors.find((c) => c.id === counsellorModalId) || null;
+  const selectedTest = data.tests.find((t) => t.id === testMappingModalId) || null;
+  const selectedTicket = data.tickets.find((t) => t.id === ticketModalId) || null;
+  const selectedCompletion = completions.find((c) => c.id === completionModalId) || null;
+  const selectedGuardian = referralGuardians.find((g) => g.userId === attributionModalId) || null;
+  const selectedPayout = data.payouts.find((p) => p.id === payoutDecisionId) || null;
+
+  // Column definitions for the paginated tables
+  type CommissionRuleRow = AdminDashboardData["commissionRules"][number];
+  type PayoutRow = AdminDashboardData["payouts"][number];
+  type ReferralTxRow = AdminDashboardData["referralTransactions"][number];
+  type CounsellorRow = AdminDashboardData["counsellors"][number];
+  type UserRow = AdminDashboardData["users"][number];
+  type CouponRow = AdminDashboardData["coupons"][number];
+  type CourseRow = AdminDashboardData["courses"][number];
+  type CategoryRow = AdminDashboardData["categories"][number];
+  type TestRow = AdminDashboardData["tests"][number];
+  type AuditRow = AdminDashboardData["auditLogs"][number];
+  type TicketRow = AdminDashboardData["tickets"][number];
+
+  const walletCols: Column<AdminWalletSummary>[] = [
+    { key: "account", header: "Account", render: (w) => <span className="font-mono text-[11px] font-semibold text-slate-700">{w.userId}</span> },
+    { key: "lien", header: "Pending Lien", align: "right", render: (w) => inr(w.pendingLienPaise) },
+    { key: "main", header: "Available (Main)", align: "right", render: (w) => inr(w.availableMainPaise) },
+    { key: "tds", header: "TDS Withheld", align: "right", className: "text-amber-700", render: (w) => inr(w.tdsWithheldPaise) },
+    { key: "lifetime", header: "Lifetime", align: "right", render: (w) => inr(w.lifetimePaise) },
+    { key: "paid", header: "Paid (Net)", align: "right", className: "text-emerald-700", render: (w) => inr(w.paidNetPaise) },
+    { key: "state", header: "Status", render: (w) => (
+      <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${w.consistent ? "bg-emerald-100 text-emerald-800" : "bg-red-100 text-red-700"}`}>
+        {w.consistent ? "Reconciled" : "Mismatch"}
+      </span>
+    ) },
+  ];
+
+  const commissionRuleCols: Column<CommissionRuleRow>[] = [
+    { key: "scope", header: "Scope", render: (r) => <strong className="text-slate-800">{r.scope}</strong> },
+    { key: "target", header: "Target Key", render: (r) => r.targetKey || "—" },
+    { key: "percent", header: "Commission", align: "right", render: (r) => `${r.percent}%` },
+    { key: "from", header: "Effective From", render: (r) => fmtDate(r.effectiveFrom) },
+  ];
+
+  const payoutCols: Column<PayoutRow>[] = [
+    { key: "gross", header: "Gross", align: "right", render: (p) => <span className="font-bold text-slate-900">{inr(p.amountPaise)}</span> },
+    { key: "net", header: "Net (after TDS)", align: "right", render: (p) => inr(p.netPaise) },
+    { key: "dest", header: "Destination", render: (p) => <span className="text-slate-500">{p.destination}</span> },
+    { key: "status", header: "Status", render: (p) => p.status },
+    { key: "actions", header: "Actions", render: (p) => p.status === "REQUESTED" ? (
+      <button type="button" onClick={() => setPayoutDecisionId(p.id)} className="rounded-lg bg-teal-600 px-3 py-1.5 font-bold text-white">Review</button>
+    ) : <span className="text-[11px] text-slate-400">—</span> },
+  ];
+
+  const referralTxCols: Column<ReferralTxRow>[] = [
+    { key: "order", header: "Order", render: (rt) => <span className="font-bold text-slate-900">{rt.orderNumber}</span> },
+    { key: "tx", header: "Tx #", align: "center", render: (rt) => rt.transactionNumber },
+    { key: "pct", header: "Commission %", align: "center", render: (rt) => `${rt.commissionPct}%` },
+    { key: "amount", header: "Commission", align: "right", render: (rt) => <span className="font-bold text-emerald-700">{inr(rt.commissionPaise)}</span> },
+    { key: "status", header: "Status", render: (rt) => rt.status },
+  ];
+
+  const counsellorCols: Column<CounsellorRow>[] = [
+    { key: "name", header: "Counsellor", render: (c) => (
+      <div className="flex items-center gap-2">
+        <span className="font-bold text-slate-900">{c.displayName}</span>
+        {c.counsellorCode && <span className="rounded-full bg-slate-200 px-2 py-0.5 font-mono text-[10px] text-slate-700">{c.counsellorCode}</span>}
+      </div>
+    ) },
+    { key: "tier", header: "Tier", render: (c) => <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">{c.tier} ({c.tierScore})</span> },
+    { key: "kyc", header: "KYC", render: (c) => c.kycStatus },
+    { key: "status", header: "Status", render: (c) => c.onboardingStatus },
+    { key: "rating", header: "Rating", align: "center", render: (c) => c.averageRating },
+    { key: "cats", header: "Categories", render: (c) => <span className="text-slate-500">{data.categories.filter((cat) => c.categoryIds?.includes(cat.id)).map((cat) => cat.name).join(", ") || "—"}</span> },
+    { key: "actions", header: "Actions", render: (c) => (
+      <div className="flex flex-wrap gap-2">
+        <button type="button" onClick={() => setCounsellorModalId(c.id)} className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2.5 py-1 font-bold hover:bg-slate-50"><Pencil className="h-3 w-3" /> Edit</button>
+        <button type="button" onClick={() => updateCounsellor(c.id, { kycStatus: "VERIFIED", onboardingStatus: "ACTIVE" })} className="rounded-lg bg-[#0F213A] px-2.5 py-1 font-bold text-white">Verify KYC</button>
+      </div>
+    ) },
+  ];
+
+  const userCols: Column<UserRow>[] = [
+    { key: "name", header: "User", render: (u) => <span className="font-bold text-slate-900">{u.fullName || "Unnamed"}</span> },
+    { key: "mobile", header: "Mobile", render: (u) => <span className="font-mono">{u.mobile}</span> },
+    { key: "roles", header: "Roles", render: (u) => u.roles.join(", ") },
+    { key: "status", header: "Status", render: (u) => <span className="font-bold">{u.status}</span> },
+    { key: "actions", header: "Actions", render: (u) => (
+      <div className="flex flex-wrap gap-2">
+        <button type="button" onClick={() => impersonateUser(u.id)} className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2.5 py-1 font-bold hover:bg-slate-50"><Eye className="h-3 w-3" /> Impersonate</button>
+        <button type="button" onClick={() => setUserStatusModalId(u.id)} className="rounded-lg border border-slate-200 px-2.5 py-1 font-semibold text-slate-600">Change Status</button>
+      </div>
+    ) },
+  ];
+
+  const counsellingRequestCols: Column<AdminCounsellingRequest>[] = [
+    { key: "member", header: "Member", render: (r) => (
+      <div>
+        <div className="font-bold text-slate-900">{r.memberName || r.profileId}</div>
+        <div className="text-[11px] text-slate-500">{r.guardianName}</div>
+      </div>
+    ) },
+    { key: "assess", header: "Assessment", render: (r) => r.testSlug || "—" },
+    { key: "reason", header: "Reason", className: "max-w-[240px]", render: (r) => r.reason },
+    { key: "status", header: "Status", render: (r) => (
+      <>
+        <span className="rounded-full bg-slate-100 px-2.5 py-0.5 font-bold text-slate-700">{r.status.replace(/_/g, " ")}</span>
+        {r.adminReviewNote && <div className="mt-1 text-[11px] text-slate-400">{r.adminReviewNote}</div>}
+      </>
+    ) },
+    { key: "appt", header: "Appointment", render: (r) => r.appointment ? (
+      <>
+        <div>{new Date(r.appointment.startsAt).toLocaleString("en-IN")}</div>
+        <div className="text-[11px] text-slate-400">{r.appointment.status.replace(/_/g, " ")}</div>
+      </>
+    ) : "—" },
+    { key: "actions", header: "Actions", render: (r) => ["COMPLETED", "CANCELLED", "REJECTED", "ASSIGNED"].includes(r.status) ? (
+      <span className="text-[11px] text-slate-400">{r.status === "ASSIGNED" ? "Assigned" : "Closed"}</span>
+    ) : (
+      <div className="flex flex-wrap gap-1.5">
+        <button type="button" onClick={() => reviewCounselling(r.id, "UNDER_REVIEW")} className="rounded-lg border border-slate-200 bg-white px-2 py-1 font-bold text-slate-700">Under Review</button>
+        <button type="button" onClick={() => reviewCounselling(r.id, "AWAITING_ASSIGNMENT")} className="rounded-lg border border-slate-200 bg-white px-2 py-1 font-bold text-slate-700">Awaiting</button>
+        <button type="button" onClick={() => reviewCounselling(r.id, "REJECTED", "Not eligible for counselling")} className="rounded-lg border border-red-200 bg-white px-2 py-1 font-bold text-red-600">Reject</button>
+      </div>
+    ) },
+  ];
+
+  const completionCols: Column<AdminCounsellingCompletion>[] = [
+    { key: "member", header: "Member", render: (c) => (
+      <div className="flex items-center gap-2">
+        <span className="font-bold text-slate-900">{c.memberName || "Member"}</span>
+        {c.memberCode && <span className="rounded-full bg-slate-100 px-2 py-0.5 font-mono text-[10px] font-bold text-slate-600">{c.memberCode}</span>}
+      </div>
+    ) },
+    { key: "status", header: "Status", render: (c) => (
+      <span className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
+        c.status === "APPROVED" ? "bg-emerald-100 text-emerald-800" : c.status === "REJECTED" ? "bg-red-100 text-red-700" : "bg-amber-100 text-amber-800"
+      }`}>
+        {c.status.replace(/_/g, " ")}
+      </span>
+    ) },
+    { key: "people", header: "Guardian / Target", render: (c) => (
+      <div className="text-[11px] text-slate-600">
+        <div>Guardian: {c.guardianName || "—"}</div>
+        <div>Target: {c.targetCounsellorName || "—"}</div>
+      </div>
+    ) },
+    { key: "session", header: "Session", render: (c) => c.appointment ? <span className="text-[11px]">{new Date(c.appointment.startsAt).toLocaleString("en-IN")}</span> : "—" },
+    { key: "attendees", header: "Attendees", render: (c) => (
+      <div className="text-[11px]">
+        {c.selectedAttendeeIds.length === 0 ? "None (target only)" : c.attendees.map((a) => a.displayName).join(", ")}
+        {c.sessionNotes && <div className="text-slate-400">Notes: {c.sessionNotes}</div>}
+      </div>
+    ) },
+    { key: "snapshot", header: "Snapshot", render: (c) => c.commissionSnapshot ? (
+      <div className="text-right text-[11px] text-slate-600">
+        <div className="font-bold text-slate-700">Rule v{c.commissionSnapshot.ruleVersion}</div>
+        <div>Target {inr(c.commissionSnapshot.targetAmountPaise)}</div>
+        <div>Attendee {inr(c.commissionSnapshot.attendeeAmountPaise)}</div>
+      </div>
+    ) : "—" },
+    { key: "actions", header: "Actions", render: (c) => c.status === "COMPLETION_REQUESTED" ? (
+      <button type="button" onClick={() => setCompletionModalId(c.id)} className="rounded-xl bg-teal-600 px-4 py-2 font-bold text-white">Review</button>
+    ) : c.adminReviewNote ? (
+      <span className="text-[11px] text-slate-500">Note: {c.adminReviewNote}</span>
+    ) : <span className="text-[11px] text-slate-400">—</span> },
+  ];
+
+  const ccRuleCols: Column<AdminCounsellingCommissionRule>[] = [
+    { key: "version", header: "Version", render: (r) => <span className="font-bold text-slate-700">v{r.version}</span> },
+    { key: "target", header: "Target", align: "right", render: (r) => inr(r.targetAmountPaise) },
+    { key: "attendee", header: "Per Attendee", align: "right", render: (r) => inr(r.attendeeAmountPaise) },
+    { key: "from", header: "Effective From", render: (r) => fmtDate(r.effectiveFrom) },
+    { key: "state", header: "State", render: (r) => (
+      <span className={`rounded-full px-2.5 py-0.5 font-bold ${r.active ? "bg-emerald-100 text-emerald-800" : "bg-slate-100 text-slate-500"}`}>{r.active ? "Active" : "Superseded"}</span>
+    ) },
+  ];
+
+  const referralRuleCols: Column<AdminReferralCommissionRule>[] = [
+    { key: "version", header: "Version", render: (r) => <span className="font-bold text-slate-700">v{r.version}</span> },
+    { key: "type", header: "Type", render: (r) => r.type },
+    { key: "value", header: "Value", align: "right", render: (r) => <span className="font-bold text-slate-700">{r.type === "FIXED" ? inr(r.value) : `${r.value}%`}</span> },
+    { key: "basis", header: "Basis", render: (r) => <span className="text-slate-500">{r.basis.replace(/_/g, " ").toLowerCase()}</span> },
+    { key: "from", header: "Effective From", render: (r) => fmtDate(r.effectiveFrom) },
+    { key: "state", header: "State", render: (r) => (
+      <span className={`rounded-full px-2.5 py-0.5 font-bold ${r.active ? "bg-emerald-100 text-emerald-800" : "bg-slate-100 text-slate-500"}`}>{r.active ? "Active" : "Superseded"}</span>
+    ) },
+  ];
+
+  const attributionCols: Column<AdminReferralAttribution>[] = [
+    { key: "guardian", header: "Guardian", render: (g) => <span className="font-bold text-slate-800">{g.fullName || g.userId}</span> },
+    { key: "mobile", header: "Mobile", render: (g) => <span className="font-mono text-slate-500">{g.mobile}</span> },
+    { key: "partner", header: "Current Partner", render: (g) => {
+      const partner = referralPartners.find((p) => p.id === g.attributedReferralPartnerId);
+      return <span className="text-slate-600">{partner ? `${partner.displayName} (${partner.partnerCode})` : "— none —"}</span>;
+    } },
+    { key: "actions", header: "Actions", render: (g) => (
+      <button type="button" onClick={() => setAttributionModalId(g.userId)} className="inline-flex items-center gap-1 rounded-lg bg-[#0F213A] px-3 py-1.5 text-[11px] font-bold text-white"><Pencil className="h-3 w-3" /> Correct</button>
+    ) },
+  ];
+
+  const couponCols: Column<CouponRow>[] = [
+    { key: "code", header: "Code", render: (c) => <span className="font-mono font-bold text-slate-900">{c.code}</span> },
+    { key: "type", header: "Type", render: (c) => c.discountType },
+    { key: "value", header: "Value", align: "right", render: (c) => c.value },
+    { key: "used", header: "Used", align: "right", render: (c) => c.usedCount },
+    { key: "state", header: "State", render: (c) => (
+      <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${c.active ? "bg-emerald-100 text-emerald-800" : "bg-slate-200 text-slate-600"}`}>{c.active ? "Active" : "Inactive"}</span>
+    ) },
+  ];
+
+  const courseCols: Column<CourseRow>[] = [
+    { key: "title", header: "Course", render: (c) => <span className="font-semibold text-slate-900">{c.title}</span> },
+    { key: "category", header: "Category", render: (c) => c.category },
+    { key: "audience", header: "Audience", render: (c) => <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-bold text-indigo-700">{c.audience}</span> },
+    { key: "mandatory", header: "Mandatory", align: "center", render: (c) => (c.isMandatory ? "Yes" : "No") },
+    { key: "price", header: "Price", align: "right", render: (c) => inr(c.pricePaise) },
+  ];
+
+  const categoryCols: Column<CategoryRow>[] = [
+    { key: "name", header: "Category", render: (c) => <strong className="text-slate-900">{c.name}</strong> },
+    { key: "slug", header: "Slug", render: (c) => <span className="font-mono text-[11px] text-slate-500">{c.slug}</span> },
+    { key: "desc", header: "Description", render: (c) => <span className="text-slate-500">{c.description}</span> },
+    { key: "state", header: "State", render: (c) => (
+      <button type="button" onClick={() => toggleCategoryActive(c.id, !c.active)} className={`rounded-lg px-2 py-0.5 text-[10px] font-bold ${c.active ? "bg-emerald-100 text-emerald-800" : "bg-slate-200 text-slate-600"}`}>{c.active ? "Active" : "Inactive"}</button>
+    ) },
+  ];
+
+  const testCols: Column<TestRow>[] = [
+    { key: "title", header: "Assessment", render: (t) => <span className="font-bold text-slate-900">{t.title}</span> },
+    { key: "category", header: "Category", render: (t) => t.category },
+    { key: "price", header: "Price", align: "right", render: (t) => inr(t.pricePaise) },
+    { key: "questions", header: "Questions", align: "center", render: (t) => t.questionCount },
+    { key: "mapped", header: "Mapped Categories", render: (t) => <span className="text-slate-500">{data.categories.filter((cat) => t.categoryIds?.includes(cat.id)).map((cat) => cat.name).join(", ") || "—"}</span> },
+    { key: "actions", header: "Actions", render: (t) => (
+      <button type="button" onClick={() => setTestMappingModalId(t.id)} className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2.5 py-1 font-bold hover:bg-slate-50"><Pencil className="h-3 w-3" /> Map</button>
+    ) },
+  ];
+
+  const auditCols: Column<AuditRow>[] = [
+    { key: "action", header: "Action", render: (log) => <span className="font-bold text-slate-900">{log.action}</span> },
+    { key: "actor", header: "Actor", render: (log) => log.actorName || "—" },
+    { key: "entity", header: "Entity", render: (log) => <span className="text-slate-500">{log.entityType} ({log.entityId})</span> },
+    { key: "at", header: "When", align: "right", render: (log) => <span className="text-slate-400">{fmtDate(log.createdAt)}</span> },
+  ];
+
+  const ticketCols: Column<TicketRow>[] = [
+    { key: "subject", header: "Subject", render: (t) => <span className="font-bold text-slate-900">{t.subject}</span> },
+    { key: "message", header: "Message", className: "max-w-[260px]", render: (t) => <span className="text-slate-600">{t.message}</span> },
+    { key: "user", header: "User", render: (t) => <span className="font-mono text-[11px] text-slate-500">{t.userId}</span> },
+    { key: "created", header: "Created", render: (t) => fmtDate(t.createdAt) },
+    { key: "status", header: "Status", render: (t) => (
+      <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+        t.status === "RESOLVED" ? "bg-emerald-100 text-emerald-800" : t.status === "IN_PROGRESS" ? "bg-amber-100 text-amber-800" : "bg-red-100 text-red-700"
+      }`}>{t.status}</span>
+    ) },
+    { key: "actions", header: "Actions", render: (t) => t.status !== "RESOLVED" ? (
+      <button type="button" onClick={() => setTicketModalId(t.id)} className="rounded-xl bg-teal-600 px-3 py-1.5 font-bold text-white">Respond</button>
+    ) : <span className="text-[11px] text-slate-400">Closed</span> },
+  ];
 
   return (
     <PortalShell
@@ -701,12 +950,6 @@ export default function AdminPortalPage() {
         { id: "settings", label: "Settings & Audit Log", icon: <Settings className="h-4 w-4" /> },
       ]}
     >
-      {toast && (
-        <div className={`mb-5 rounded-2xl border px-4 py-3 text-sm font-semibold ${toast.type === "ok" ? "border-emerald-200 bg-emerald-50 text-emerald-800" : "border-red-200 bg-red-50 text-red-800"}`}>
-          {toast.msg}
-        </div>
-      )}
-
       {tab === "analytics" && (
         <div className="space-y-6">
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -811,76 +1054,44 @@ export default function AdminPortalPage() {
                 </button>
               </div>
             </div>
-            <div className="mt-4 overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="text-[11px] uppercase tracking-wide text-slate-400">
-                  <tr>
-                    <th className="pb-2 pr-4 font-semibold">Account</th>
-                    <th className="pb-2 pr-4 font-semibold">Pending Lien</th>
-                    <th className="pb-2 pr-4 font-semibold">Available (Main)</th>
-                    <th className="pb-2 pr-4 font-semibold">TDS Withheld</th>
-                    <th className="pb-2 pr-4 font-semibold">Lifetime</th>
-                    <th className="pb-2 pr-4 font-semibold">Paid (Net)</th>
-                    <th className="pb-2 font-semibold">Status</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {walletSummaries.length === 0 ? (
-                    <tr>
-                      <td colSpan={7} className="py-4 text-center text-slate-400">No wallets recorded yet.</td>
-                    </tr>
-                  ) : (
-                    walletSummaries.map((w) => (
-                      <tr key={w.walletId} className="border-t border-slate-100">
-                        <td className="py-2.5 pr-4 font-mono text-[11px] font-semibold text-slate-700">{w.userId}</td>
-                        <td className="py-2.5 pr-4 text-slate-700">{inr(w.pendingLienPaise)}</td>
-                        <td className="py-2.5 pr-4 text-slate-700">{inr(w.availableMainPaise)}</td>
-                        <td className="py-2.5 pr-4 text-amber-700">{inr(w.tdsWithheldPaise)}</td>
-                        <td className="py-2.5 pr-4 text-slate-700">{inr(w.lifetimePaise)}</td>
-                        <td className="py-2.5 pr-4 text-emerald-700">{inr(w.paidNetPaise)}</td>
-                        <td className="py-2.5">
-                          <span
-                            className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                              w.consistent ? "bg-emerald-100 text-emerald-800" : "bg-red-100 text-red-700"
-                            }`}
-                          >
-                            {w.consistent ? "Reconciled" : "Mismatch"}
-                          </span>
-                        </td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
+            <div className="mt-4">
+              <DataTable
+                rows={walletSummaries}
+                columns={walletCols}
+                getRowKey={(w) => w.walletId}
+                searchableText={(w) => `${w.userId} ${w.walletId} ${w.consistent ? "reconciled" : "mismatch"}`}
+                searchPlaceholder="Search account or status…"
+                emptyMessage="No wallets recorded yet."
+              />
             </div>
           </div>
 
           <div className="grid gap-6 lg:grid-cols-2">
-            <form onSubmit={createCommissionRule} className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-3">
-              <h3 className="text-base font-bold text-slate-900">Create Versioned Commission Rule</h3>
-              <p className="text-xs text-slate-500">Applies strictly to future orders; past ledger history remains immutable.</p>
-              <div className="grid gap-3 sm:grid-cols-2">
-                <select value={ruleForm.scope} onChange={(e) => setRuleForm({ ...ruleForm, scope: e.target.value })} className="rounded-xl border border-slate-300 px-3 py-2 text-xs">
-                  <option value="GLOBAL">GLOBAL</option>
-                  <option value="TIER">TIER</option>
-                  <option value="TEST">TEST</option>
-                  <option value="COUNSELLOR">COUNSELLOR</option>
-                  <option value="PARTNER">PARTNER</option>
-                </select>
-                <input placeholder="Target Key (e.g. GOLD)" value={ruleForm.targetKey} onChange={(e) => setRuleForm({ ...ruleForm, targetKey: e.target.value })} className="rounded-xl border border-slate-300 px-3 py-2 text-xs" />
-                <input type="number" placeholder="Commission %" value={ruleForm.percent} onChange={(e) => setRuleForm({ ...ruleForm, percent: Number(e.target.value) })} className="rounded-xl border border-slate-300 px-3 py-2 text-xs" />
+            <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-base font-bold text-slate-900">Versioned Commission Rules</h3>
+                  <p className="text-xs text-slate-500">Applies strictly to future orders; past ledger history remains immutable.</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setCommissionRuleModal(true)}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#0F213A] px-3.5 py-2 text-xs font-bold text-white"
+                >
+                  <Plus className="h-3.5 w-3.5" /> New Rule Version
+                </button>
               </div>
-              <button type="submit" className="rounded-xl bg-[#0F213A] px-4 py-2 text-xs font-bold text-white">Save New Rule Version</button>
-
-              <div className="mt-4 space-y-2 border-t border-slate-100 pt-3">
-                {data.commissionRules.map((r) => (
-                  <div key={r.id} className="flex items-center justify-between rounded-xl bg-slate-50 px-3 py-2 text-xs">
-                    <span><strong>{r.scope}</strong> {r.targetKey ? `(${r.targetKey})` : ""} · {r.percent}%</span>
-                    <span className="text-slate-400">From {fmtDate(r.effectiveFrom)}</span>
-                  </div>
-                ))}
+              <div className="mt-4">
+                <DataTable
+                  rows={data.commissionRules}
+                  columns={commissionRuleCols}
+                  getRowKey={(r) => r.id}
+                  searchableText={(r) => `${r.scope} ${r.targetKey || ""} ${r.percent}`}
+                  searchPlaceholder="Search scope or target…"
+                  emptyMessage="No commission rules configured."
+                />
               </div>
-            </form>
+            </div>
 
             <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -893,21 +1104,15 @@ export default function AdminPortalPage() {
                   <FileText className="h-3.5 w-3.5" /> Export CSV
                 </button>
               </div>
-              <div className="mt-4 space-y-3">
-                {data.payouts.map((p) => (
-                  <div key={p.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-100 bg-slate-50 p-3.5 text-xs">
-                    <div>
-                      <div className="font-bold text-slate-900">{inr(p.amountPaise)} (Net {inr(p.netPaise)} after TDS)</div>
-                      <div className="text-slate-500">{p.destination} · {p.status}</div>
-                    </div>
-                    {p.status === "REQUESTED" && (
-                      <div className="flex gap-2">
-                        <button type="button" onClick={() => decidePayout(p.id, true)} className="rounded-lg bg-teal-600 px-3 py-1.5 font-bold text-white">Approve</button>
-                        <button type="button" onClick={() => decidePayout(p.id, false)} className="rounded-lg border border-red-200 px-3 py-1.5 font-bold text-red-600">Reject</button>
-                      </div>
-                    )}
-                  </div>
-                ))}
+              <div className="mt-4">
+                <DataTable
+                  rows={data.payouts}
+                  columns={payoutCols}
+                  getRowKey={(p) => p.id}
+                  searchableText={(p) => `${p.userId} ${p.destination} ${p.status}`}
+                  searchPlaceholder="Search payouts…"
+                  emptyMessage="No payout requests yet."
+                />
               </div>
             </div>
           </div>
@@ -970,20 +1175,15 @@ export default function AdminPortalPage() {
 
             <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
               <h3 className="text-base font-bold text-slate-900">Referral Commission Ledger</h3>
-              <div className="mt-3 space-y-2 text-xs max-h-60 overflow-y-auto">
-                {data.referralTransactions.length === 0 ? (
-                  <p className="text-slate-400">No referral transactions recorded yet.</p>
-                ) : (
-                  data.referralTransactions.map((rt) => (
-                    <div key={rt.id} className="flex items-center justify-between rounded-xl bg-slate-50 px-3 py-2">
-                      <div>
-                        <span className="font-bold text-slate-900">{rt.orderNumber}</span>
-                        <span className="ml-2 text-slate-500">Tx #{rt.transactionNumber} · {rt.commissionPct}%</span>
-                      </div>
-                      <span className="font-bold text-emerald-700">{inr(rt.commissionPaise)} ({rt.status})</span>
-                    </div>
-                  ))
-                )}
+              <div className="mt-4">
+                <DataTable
+                  rows={data.referralTransactions}
+                  columns={referralTxCols}
+                  getRowKey={(rt) => rt.id}
+                  searchableText={(rt) => `${rt.orderNumber} ${rt.transactionNumber} ${rt.status}`}
+                  searchPlaceholder="Search orders…"
+                  emptyMessage="No referral transactions recorded yet."
+                />
               </div>
             </div>
           </div>
@@ -995,73 +1195,36 @@ export default function AdminPortalPage() {
           <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
             <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
               <h3 className="text-base font-bold text-slate-900">Counsellor Management, KYC &amp; Tiers</h3>
-              <div className="flex flex-wrap items-center gap-2">
-                <input
-                  value={counsellorSearch}
-                  onChange={(e) => setCounsellorSearch(e.target.value)}
-                  placeholder="Search by name or Counsellor Code"
-                  className="w-56 rounded-xl border border-slate-300 px-3 py-2 text-xs"
-                />
-                <button type="button" onClick={recalculateTiers} className="inline-flex items-center gap-1.5 rounded-xl bg-teal-600 px-3.5 py-2 text-xs font-bold text-white">
-                  <RefreshCw className="h-3.5 w-3.5" /> Run Nightly Tier Recalculation
-                </button>
-              </div>
+              <button type="button" onClick={recalculateTiers} className="inline-flex items-center gap-1.5 rounded-xl bg-teal-600 px-3.5 py-2 text-xs font-bold text-white">
+                <RefreshCw className="h-3.5 w-3.5" /> Run Nightly Tier Recalculation
+              </button>
             </div>
-            <div className="space-y-3">
-              {filteredCounsellors.length === 0 && (
-                <p className="py-3 text-center text-xs text-slate-400">No counsellors match your search.</p>
-              )}
-              {filteredCounsellors.map((c) => (
-                <div key={c.id} className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-100 bg-slate-50 p-4 text-xs">
-                  <div>
-                    <div className="flex items-center gap-2 font-bold text-sm text-slate-900">
-                      <span>{c.displayName}</span>
-                      {c.counsellorCode && <span className="rounded-full bg-slate-200 px-2 py-0.5 text-[10px] font-mono text-slate-700">{c.counsellorCode}</span>}
-                      <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] text-amber-800">{c.tier} ({c.tierScore})</span>
-                    </div>
-                    <div className="text-slate-500">KYC: {c.kycStatus} · Status: {c.onboardingStatus} · Rating: {c.averageRating}</div>
-                    <div className="mt-2 flex flex-wrap gap-1.5">
-                      {data.categories.map((cat) => {
-                        const assigned = c.categoryIds?.includes(cat.id);
-                        return (
-                          <button
-                            key={cat.id}
-                            type="button"
-                            onClick={() => toggleCounsellorCategory(c, cat.id)}
-                            className={`rounded-lg px-2 py-0.5 text-[10px] font-bold transition ${
-                              assigned ? "bg-teal-600 text-white" : "border border-slate-200 bg-white text-slate-500"
-                            }`}
-                          >
-                            {cat.name}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                  <div className="flex flex-wrap gap-2">
-                    <button type="button" onClick={() => updateCounsellor(c.id, { kycStatus: "VERIFIED", onboardingStatus: "ACTIVE" })} className="rounded-lg bg-[#0F213A] px-3 py-1.5 font-bold text-white">
-                      Verify KYC
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
+            <DataTable
+              rows={data.counsellors}
+              columns={counsellorCols}
+              getRowKey={(c) => c.id}
+              searchableText={(c) => `${c.displayName} ${c.counsellorCode || ""} ${c.tier} ${c.kycStatus} ${c.onboardingStatus}`}
+              searchPlaceholder="Search by name, code, tier or status…"
+              emptyMessage="No counsellors found."
+            />
           </div>
 
           <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-            <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
               <h3 className="text-base font-bold text-slate-900">All Users (Audited Impersonation &amp; Access)</h3>
-              <div className="flex flex-wrap items-center gap-2">
-                <input
-                  value={userSearch}
-                  onChange={(e) => setUserSearch(e.target.value)}
-                  placeholder="Search name, mobile or role"
-                  className="w-56 rounded-xl border border-slate-300 px-3 py-2 text-xs"
-                />
+            </div>
+            <DataTable
+              rows={filteredUsers}
+              columns={userCols}
+              getRowKey={(u) => u.id}
+              searchableText={(u) => `${u.fullName || ""} ${u.mobile} ${u.roles.join(" ")} ${u.status}`}
+              searchPlaceholder="Search name, mobile or role…"
+              emptyMessage="No users found."
+              toolbar={
                 <select
                   value={userStatusFilter}
                   onChange={(e) => setUserStatusFilter(e.target.value)}
-                  className="rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                  className="rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-xs font-semibold text-slate-700 outline-none focus:border-teal-500"
                 >
                   <option value="ALL">All statuses</option>
                   <option value="APPROVED">Approved</option>
@@ -1069,277 +1232,42 @@ export default function AdminPortalPage() {
                   <option value="SUSPENDED">Suspended</option>
                   <option value="INACTIVE">Inactive</option>
                 </select>
-              </div>
-            </div>
-            <div className="mt-4 overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="border-b border-slate-200 text-slate-500">
-                  <tr>
-                    <th className="py-2">User</th>
-                    <th className="py-2">Mobile</th>
-                    <th className="py-2">Roles</th>
-                    <th className="py-2">Status</th>
-                    <th className="py-2">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {filteredUsers.length === 0 && (
-                    <tr>
-                      <td colSpan={5} className="py-4 text-center text-slate-400">No users match your search.</td>
-                    </tr>
-                  )}
-                  {filteredUsers.map((u) => (
-                    <tr key={u.id}>
-                      <td className="py-2.5 font-bold text-slate-900">{u.fullName || "Unnamed"}</td>
-                      <td className="py-2.5 font-mono">{u.mobile}</td>
-                      <td className="py-2.5">{u.roles.join(", ")}</td>
-                      <td className="py-2.5 font-bold">{u.status}</td>
-                      <td className="py-2.5 flex gap-2">
-                        <button type="button" onClick={() => impersonateUser(u.id)} className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2.5 py-1 font-bold hover:bg-slate-50">
-                          <Eye className="h-3 w-3" /> Impersonate
-                        </button>
-                        <button type="button" onClick={() => toggleUserStatus(u.id, u.status)} className="rounded-lg border border-slate-200 px-2.5 py-1 font-semibold text-slate-600">
-                          {u.status === "ACTIVE" ? "Suspend" : "Activate"}
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+              }
+            />
           </div>
         </div>
       )}
 
       {tab === "counselling" && (
         <div className="space-y-6">
-          <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-            <h3 className="text-base font-bold text-slate-900">Assign a Counsellor</h3>
-            <p className="mb-4 text-xs text-slate-500">
-              Select a reviewed request, pick a target counsellor (with optional additional attendees), set the
-              appointment window, and confirm. Overlapping appointments are blocked automatically.
-            </p>
-            <form onSubmit={assignCounselling} className="space-y-3">
-              <div className="grid gap-3 sm:grid-cols-2">
-                <label className="block">
-                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Request</span>
-                  <select
-                    value={assignForm.requestId}
-                    onChange={async (e) => {
-                      const requestId = e.target.value;
-                      setAssignForm({
-                        requestId,
-                        targetCounsellorId: "",
-                        additionalCounsellorIds: [],
-                        startsAt: "",
-                        endsAt: "",
-                        meetingLink: "",
-                      });
-                      if (requestId) await loadEligibleCounsellors(requestId);
-                      else setEligibleCounsellors([]);
-                    }}
-                    className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
-                  >
-                    <option value="">Select a request</option>
-                    {counsellingRequests
-                      .filter((r) => !["COMPLETED", "CANCELLED", "REJECTED", "ASSIGNED"].includes(r.status))
-                      .map((r) => (
-                        <option key={r.id} value={r.id}>
-                          {r.memberName || r.profileId} · {r.testSlug || "Counselling"}
-                        </option>
-                      ))}
-                  </select>
-                </label>
-                <label className="block">
-                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                    Target Counsellor
-                  </span>
-                  <select
-                    value={assignForm.targetCounsellorId}
-                    onChange={(e) => setAssignForm((f) => ({ ...f, targetCounsellorId: e.target.value }))}
-                    disabled={!assignForm.requestId}
-                    className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs disabled:bg-slate-100"
-                  >
-                    <option value="">Select counsellor</option>
-                    {eligibleCounsellors.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.displayName}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="block">
-                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Starts At</span>
-                  <input
-                    type="datetime-local"
-                    value={assignForm.startsAt}
-                    onChange={(e) => setAssignForm((f) => ({ ...f, startsAt: e.target.value }))}
-                    className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
-                  />
-                </label>
-                <label className="block">
-                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Ends At</span>
-                  <input
-                    type="datetime-local"
-                    value={assignForm.endsAt}
-                    onChange={(e) => setAssignForm((f) => ({ ...f, endsAt: e.target.value }))}
-                    className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
-                  />
-                </label>
-              </div>
-              {assignForm.requestId && assignForm.startsAt && assignForm.endsAt && (
-                <button
-                  type="button"
-                  onClick={async () => {
-                    await loadEligibleCounsellors(assignForm.requestId, assignForm.startsAt, assignForm.endsAt);
-                    notify("ok", "Availability re-checked for the selected window.");
-                  }}
-                  className="rounded-xl border border-teal-300 bg-teal-50 px-4 py-2 text-xs font-bold text-teal-800"
-                >
-                  Re-check availability for window
-                </button>
-              )}
-              <div>
-                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                  Additional Counsellors (optional)
-                </span>
-                <div className="mt-1.5 flex flex-wrap gap-2">
-                  {eligibleCounsellors.filter((c) => c.id !== assignForm.targetCounsellorId).length === 0 ? (
-                    <span className="text-xs text-slate-400">No additional eligible counsellors.</span>
-                  ) : (
-                    eligibleCounsellors
-                      .filter((c) => c.id !== assignForm.targetCounsellorId)
-                      .map((c) => {
-                        const selected = assignForm.additionalCounsellorIds.includes(c.id);
-                        return (
-                          <button
-                            key={c.id}
-                            type="button"
-                            onClick={() =>
-                              setAssignForm((f) => ({
-                                ...f,
-                                additionalCounsellorIds: selected
-                                  ? f.additionalCounsellorIds.filter((id) => id !== c.id)
-                                  : [...f.additionalCounsellorIds, c.id],
-                              }))
-                            }
-                            className={`rounded-xl border px-3 py-1.5 text-xs font-bold ${
-                              selected
-                                ? "border-teal-400 bg-teal-600 text-white"
-                                : "border-slate-200 bg-white text-slate-700"
-                            }`}
-                          >
-                            {c.displayName}
-                          </button>
-                        );
-                      })
-                  )}
-                </div>
-              </div>
-              <label className="block">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                  Meeting Link (optional override)
-                </span>
-                <input
-                  type="url"
-                  value={assignForm.meetingLink}
-                  onChange={(e) => setAssignForm((f) => ({ ...f, meetingLink: e.target.value }))}
-                  placeholder="https://meet.google.com/..."
-                  className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
-                />
-              </label>
-              <button type="submit" className="rounded-xl bg-[#0F213A] px-5 py-2.5 text-xs font-bold text-white">
-                Assign &amp; Confirm Appointment
-              </button>
-            </form>
+          <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+            <div>
+              <h3 className="text-base font-bold text-slate-900">Counselling Assignments</h3>
+              <p className="mt-1 text-xs text-slate-500">
+                Assign a reviewed request to a target counsellor (with optional additional attendees) and confirm the
+                appointment window. Overlapping appointments are blocked automatically.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setAssignModal(true)}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[#0F213A] px-4 py-2.5 text-xs font-bold text-white"
+            >
+              <Plus className="h-3.5 w-3.5" /> Assign Counsellor
+            </button>
           </div>
 
           <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
             <h3 className="text-base font-bold text-slate-900">Counselling Requests</h3>
-            <div className="mt-4 overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead>
-                  <tr className="border-b border-slate-200 text-[10px] uppercase tracking-wider text-slate-400">
-                    <th className="py-2">Member</th>
-                    <th className="py-2">Assessment</th>
-                    <th className="py-2">Reason</th>
-                    <th className="py-2">Status</th>
-                    <th className="py-2">Appointment</th>
-                    <th className="py-2">Actions</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {counsellingRequests.length === 0 ? (
-                    <tr>
-                      <td colSpan={6} className="py-6 text-center text-slate-400">
-                        No counselling requests yet.
-                      </td>
-                    </tr>
-                  ) : (
-                    counsellingRequests.map((r) => (
-                      <tr key={r.id} className="border-b border-slate-100 align-top">
-                        <td className="py-3">
-                          <div className="font-bold text-slate-900">{r.memberName || r.profileId}</div>
-                          <div className="text-[11px] text-slate-500">{r.guardianName}</div>
-                        </td>
-                        <td className="py-3 text-slate-600">{r.testSlug || "—"}</td>
-                        <td className="max-w-[240px] py-3 text-slate-600">{r.reason}</td>
-                        <td className="py-3">
-                          <span className="rounded-full bg-slate-100 px-2.5 py-0.5 font-bold text-slate-700">
-                            {r.status.replace(/_/g, " ")}
-                          </span>
-                          {r.adminReviewNote && (
-                            <div className="mt-1 text-[11px] text-slate-400">{r.adminReviewNote}</div>
-                          )}
-                        </td>
-                        <td className="py-3 text-slate-600">
-                          {r.appointment ? (
-                            <>
-                              <div>{new Date(r.appointment.startsAt).toLocaleString("en-IN")}</div>
-                              <div className="text-[11px] text-slate-400">
-                                {r.appointment.status.replace(/_/g, " ")}
-                              </div>
-                            </>
-                          ) : (
-                            "—"
-                          )}
-                        </td>
-                        <td className="py-3">
-                          {["COMPLETED", "CANCELLED", "REJECTED", "ASSIGNED"].includes(r.status) ? (
-                            <span className="text-[11px] text-slate-400">
-                              {r.status === "ASSIGNED" ? "Assigned" : "Closed"}
-                            </span>
-                          ) : (
-                            <div className="flex flex-wrap gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() => reviewCounselling(r.id, "UNDER_REVIEW")}
-                                className="rounded-lg border border-slate-200 bg-white px-2 py-1 font-bold text-slate-700"
-                              >
-                                Under Review
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => reviewCounselling(r.id, "AWAITING_ASSIGNMENT")}
-                                className="rounded-lg border border-slate-200 bg-white px-2 py-1 font-bold text-slate-700"
-                              >
-                                Awaiting
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => reviewCounselling(r.id, "REJECTED", "Not eligible for counselling")}
-                                className="rounded-lg border border-red-200 bg-white px-2 py-1 font-bold text-red-600"
-                              >
-                                Reject
-                              </button>
-                            </div>
-                          )}
-                        </td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
+            <div className="mt-4">
+              <DataTable
+                rows={counsellingRequests}
+                columns={counsellingRequestCols}
+                getRowKey={(r) => r.id}
+                searchableText={(r) => `${r.memberName || ""} ${r.profileId} ${r.guardianName || ""} ${r.testSlug || ""} ${r.status}`}
+                searchPlaceholder="Search member, assessment or status…"
+                emptyMessage="No counselling requests yet."
+              />
             </div>
           </div>
 
@@ -1349,163 +1277,42 @@ export default function AdminPortalPage() {
               Target counsellors submit these after a session, listing who actually attended. Approve to credit fixed
               commissions from the immutable snapshot; reject to let the counsellor resubmit.
             </p>
-            {completions.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-slate-300 p-6 text-center text-xs text-slate-400">
-                No completion requests submitted yet.
-              </div>
-            ) : (
-              <div className="space-y-3">
-                {completions.map((c) => {
-                  const snap = c.commissionSnapshot;
-                  const pending = c.status === "COMPLETION_REQUESTED";
-                  return (
-                    <div key={c.id} className="rounded-2xl border border-slate-200 p-4">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div>
-                          <div className="flex items-center gap-2">
-                            <span className="text-sm font-bold text-slate-900">{c.memberName || "Member"}</span>
-                            {c.memberCode && (
-                              <span className="rounded-full bg-slate-100 px-2 py-0.5 font-mono text-[10px] font-bold text-slate-600">
-                                {c.memberCode}
-                              </span>
-                            )}
-                            <span className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
-                              c.status === "APPROVED" ? "bg-emerald-100 text-emerald-800"
-                                : c.status === "REJECTED" ? "bg-red-100 text-red-700"
-                                : "bg-amber-100 text-amber-800"
-                            }`}>
-                              {c.status.replace(/_/g, " ")}
-                            </span>
-                          </div>
-                          <p className="mt-0.5 text-[11px] text-slate-500">
-                            Guardian: {c.guardianName || "—"} · Target: {c.targetCounsellorName || "—"}
-                          </p>
-                          {c.appointment && (
-                            <p className="text-[11px] text-slate-400">
-                              Session {new Date(c.appointment.startsAt).toLocaleString("en-IN")}
-                            </p>
-                          )}
-                        </div>
-                        {snap && (
-                          <div className="rounded-xl bg-slate-50 px-3 py-2 text-right text-[11px] text-slate-600">
-                            <div className="font-bold text-slate-700">Rule v{snap.ruleVersion}</div>
-                            <div>Target {inr(snap.targetAmountPaise)}</div>
-                            <div>Attendee {inr(snap.attendeeAmountPaise)} each</div>
-                          </div>
-                        )}
-                      </div>
-
-                      <div className="mt-2 text-[11px] text-slate-600">
-                        <strong>Attendees selected:</strong>{" "}
-                        {c.selectedAttendeeIds.length === 0
-                          ? "None (target only)"
-                          : c.attendees.map((a) => a.displayName).join(", ")}
-                      </div>
-                      {c.sessionNotes && (
-                        <div className="mt-1 text-[11px] text-slate-500"><strong>Notes:</strong> {c.sessionNotes}</div>
-                      )}
-
-                      {pending ? (
-                        <div className="mt-3 flex flex-wrap items-center gap-2">
-                          <input
-                            placeholder="Review note (reason if rejecting)"
-                            value={completionReview[c.id] || ""}
-                            onChange={(e) => setCompletionReview((r) => ({ ...r, [c.id]: e.target.value }))}
-                            className="min-w-[200px] flex-1 rounded-xl border border-slate-300 px-3 py-2 text-xs"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => reviewCompletion(c.id, "APPROVE")}
-                            className="rounded-xl bg-teal-600 px-4 py-2 text-xs font-bold text-white"
-                          >
-                            Approve &amp; Credit Commission
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => reviewCompletion(c.id, "REJECT")}
-                            className="rounded-xl border border-red-200 px-4 py-2 text-xs font-bold text-red-600"
-                          >
-                            Reject
-                          </button>
-                        </div>
-                      ) : c.adminReviewNote ? (
-                        <div className="mt-2 text-[11px] text-slate-500"><strong>Admin note:</strong> {c.adminReviewNote}</div>
-                      ) : null}
-                    </div>
-                  );
-                })}
-              </div>
-            )}
+            <DataTable
+              rows={completions}
+              columns={completionCols}
+              getRowKey={(c) => c.id}
+              searchableText={(c) => `${c.memberName || ""} ${c.memberCode || ""} ${c.guardianName || ""} ${c.targetCounsellorName || ""} ${c.status}`}
+              searchPlaceholder="Search member, counsellor or status…"
+              emptyMessage="No completion requests submitted yet."
+            />
           </div>
 
           <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-            <h3 className="text-base font-bold text-slate-900">Counselling Commission Rules</h3>
-            <p className="mb-4 text-xs text-slate-500">
-              Fixed commission model. Each new rule creates a new version; existing appointments keep their captured
-              snapshot, so historical payouts never change.
-            </p>
-            <form onSubmit={createCounsellingCommissionRule} className="mb-4 flex flex-wrap items-end gap-3">
-              <label className="block">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Target (₹)</span>
-                <input
-                  type="number"
-                  min={0}
-                  value={ccRuleForm.targetRupees}
-                  onChange={(e) => setCcRuleForm((f) => ({ ...f, targetRupees: Number(e.target.value) }))}
-                  className="mt-1 w-28 rounded-xl border border-slate-300 px-3 py-2 text-xs"
-                />
-              </label>
-              <label className="block">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Per Attendee (₹)</span>
-                <input
-                  type="number"
-                  min={0}
-                  value={ccRuleForm.attendeeRupees}
-                  onChange={(e) => setCcRuleForm((f) => ({ ...f, attendeeRupees: Number(e.target.value) }))}
-                  className="mt-1 w-32 rounded-xl border border-slate-300 px-3 py-2 text-xs"
-                />
-              </label>
-              <button type="submit" className="rounded-xl bg-[#0F213A] px-4 py-2 text-xs font-bold text-white">
-                Publish New Version
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">Counselling Commission Rules</h3>
+                <p className="text-xs text-slate-500">
+                  Fixed commission model. Each new rule creates a new version; existing appointments keep their captured
+                  snapshot, so historical payouts never change.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCcRuleModal(true)}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#0F213A] px-3.5 py-2 text-xs font-bold text-white"
+              >
+                <Plus className="h-3.5 w-3.5" /> New Version
               </button>
-            </form>
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead>
-                  <tr className="border-b border-slate-200 text-[10px] uppercase tracking-wider text-slate-400">
-                    <th className="py-2">Version</th>
-                    <th className="py-2">Target</th>
-                    <th className="py-2">Per Attendee</th>
-                    <th className="py-2">Effective From</th>
-                    <th className="py-2">State</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {counsellingCommissionRules.length === 0 ? (
-                    <tr>
-                      <td colSpan={5} className="py-6 text-center text-slate-400">No commission rules configured.</td>
-                    </tr>
-                  ) : (
-                    [...counsellingCommissionRules]
-                      .sort((a, b) => b.version - a.version)
-                      .map((r) => (
-                        <tr key={r.id} className="border-b border-slate-100">
-                          <td className="py-2 font-bold text-slate-700">v{r.version}</td>
-                          <td className="py-2 text-slate-600">{inr(r.targetAmountPaise)}</td>
-                          <td className="py-2 text-slate-600">{inr(r.attendeeAmountPaise)}</td>
-                          <td className="py-2 text-slate-600">{fmtDate(r.effectiveFrom)}</td>
-                          <td className="py-2">
-                            <span className={`rounded-full px-2.5 py-0.5 font-bold ${
-                              r.active ? "bg-emerald-100 text-emerald-800" : "bg-slate-100 text-slate-500"
-                            }`}>
-                              {r.active ? "Active" : "Superseded"}
-                            </span>
-                          </td>
-                        </tr>
-                      ))
-                  )}
-                </tbody>
-              </table>
+            </div>
+            <div className="mt-4">
+              <DataTable
+                rows={[...counsellingCommissionRules].sort((a, b) => b.version - a.version)}
+                columns={ccRuleCols}
+                getRowKey={(r) => r.id}
+                searchableText={(r) => `v${r.version} ${r.active ? "active" : "superseded"}`}
+                searchPlaceholder="Search version or state…"
+                emptyMessage="No commission rules configured."
+              />
             </div>
           </div>
         </div>
@@ -1525,96 +1332,31 @@ export default function AdminPortalPage() {
           </div>
 
           <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-            <h3 className="text-base font-bold text-slate-900">Referral Partner Commission Rules</h3>
-            <p className="mb-4 text-xs text-slate-500">
-              Fixed or percentage commission with a documented calculation basis. Each publish creates a new version;
-              historical purchases keep the rule version applied at the time.
-            </p>
-            <form onSubmit={createReferralRule} className="mb-4 flex flex-wrap items-end gap-3">
-              <label className="block">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Type</span>
-                <select
-                  value={referralRuleForm.type}
-                  onChange={(e) => setReferralRuleForm((f) => ({ ...f, type: e.target.value as "PERCENT" | "FIXED" }))}
-                  className="mt-1 rounded-xl border border-slate-300 px-3 py-2 text-xs"
-                >
-                  <option value="PERCENT">Percentage (%)</option>
-                  <option value="FIXED">Fixed (₹)</option>
-                </select>
-              </label>
-              <label className="block">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                  {referralRuleForm.type === "PERCENT" ? "Percent (%)" : "Amount (₹)"}
-                </span>
-                <input
-                  type="number"
-                  min={0}
-                  value={referralRuleForm.value}
-                  onChange={(e) => setReferralRuleForm((f) => ({ ...f, value: Number(e.target.value) }))}
-                  className="mt-1 w-28 rounded-xl border border-slate-300 px-3 py-2 text-xs"
-                />
-              </label>
-              <label className="block">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Basis</span>
-                <select
-                  value={referralRuleForm.basis}
-                  onChange={(e) =>
-                    setReferralRuleForm((f) => ({
-                      ...f,
-                      basis: e.target.value as "DISCOUNTED_AMOUNT" | "NET_EXCLUDING_TAX",
-                    }))
-                  }
-                  className="mt-1 rounded-xl border border-slate-300 px-3 py-2 text-xs"
-                >
-                  <option value="DISCOUNTED_AMOUNT">Discounted amount (excl. tax)</option>
-                  <option value="NET_EXCLUDING_TAX">Net payable (excl. tax)</option>
-                </select>
-              </label>
-              <button type="submit" className="rounded-xl bg-[#0F213A] px-4 py-2 text-xs font-bold text-white">
-                Publish New Version
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">Referral Partner Commission Rules</h3>
+                <p className="text-xs text-slate-500">
+                  Fixed or percentage commission with a documented calculation basis. Each publish creates a new version;
+                  historical purchases keep the rule version applied at the time.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setReferralRuleModal(true)}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#0F213A] px-3.5 py-2 text-xs font-bold text-white"
+              >
+                <Plus className="h-3.5 w-3.5" /> Publish New Version
               </button>
-            </form>
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead>
-                  <tr className="border-b border-slate-200 text-[10px] uppercase tracking-wider text-slate-400">
-                    <th className="py-2">Version</th>
-                    <th className="py-2">Type</th>
-                    <th className="py-2">Value</th>
-                    <th className="py-2">Basis</th>
-                    <th className="py-2">Effective From</th>
-                    <th className="py-2">State</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {referralCommissionRules.length === 0 ? (
-                    <tr>
-                      <td colSpan={6} className="py-6 text-center text-slate-400">No referral commission rules configured.</td>
-                    </tr>
-                  ) : (
-                    [...referralCommissionRules]
-                      .sort((a, b) => b.version - a.version)
-                      .map((r) => (
-                        <tr key={r.id} className="border-b border-slate-100">
-                          <td className="py-2 font-bold text-slate-700">v{r.version}</td>
-                          <td className="py-2 text-slate-600">{r.type}</td>
-                          <td className="py-2 font-bold text-slate-700">
-                            {r.type === "FIXED" ? inr(r.value) : `${r.value}%`}
-                          </td>
-                          <td className="py-2 text-slate-500">{r.basis.replace(/_/g, " ").toLowerCase()}</td>
-                          <td className="py-2 text-slate-600">{fmtDate(r.effectiveFrom)}</td>
-                          <td className="py-2">
-                            <span className={`rounded-full px-2.5 py-0.5 font-bold ${
-                              r.active ? "bg-emerald-100 text-emerald-800" : "bg-slate-100 text-slate-500"
-                            }`}>
-                              {r.active ? "Active" : "Superseded"}
-                            </span>
-                          </td>
-                        </tr>
-                      ))
-                  )}
-                </tbody>
-              </table>
+            </div>
+            <div className="mt-4">
+              <DataTable
+                rows={[...referralCommissionRules].sort((a, b) => b.version - a.version)}
+                columns={referralRuleCols}
+                getRowKey={(r) => r.id}
+                searchableText={(r) => `v${r.version} ${r.type} ${r.basis} ${r.active ? "active" : "superseded"}`}
+                searchPlaceholder="Search version, type or state…"
+                emptyMessage="No referral commission rules configured."
+              />
             </div>
           </div>
 
@@ -1623,176 +1365,633 @@ export default function AdminPortalPage() {
             <p className="mb-4 text-xs text-slate-500">
               Correct a Guardian's permanent referral partner when required. A reason is mandatory and is recorded in the audit log.
             </p>
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead>
-                  <tr className="border-b border-slate-200 text-[10px] uppercase tracking-wider text-slate-400">
-                    <th className="py-2">Guardian</th>
-                    <th className="py-2">Mobile</th>
-                    <th className="py-2">Current Partner</th>
-                    <th className="py-2">Correct Attribution</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {referralGuardians.map((g) => {
-                    const partner = referralPartners.find((p) => p.id === g.attributedReferralPartnerId);
-                    const draft = attributionDraft[g.userId] || { partnerId: "", reason: "" };
-                    return (
-                      <tr key={g.userId} className="border-b border-slate-100 align-top">
-                        <td className="py-2.5 font-bold text-slate-800">{g.fullName || g.userId}</td>
-                        <td className="py-2.5 font-mono text-slate-500">{g.mobile}</td>
-                        <td className="py-2.5 text-slate-600">
-                          {partner ? `${partner.displayName} (${partner.partnerCode})` : "— none —"}
-                        </td>
-                        <td className="py-2.5">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <select
-                              value={draft.partnerId}
-                              onChange={(e) =>
-                                setAttributionDraft((d) => ({ ...d, [g.userId]: { ...draft, partnerId: e.target.value } }))
-                              }
-                              className="rounded-lg border border-slate-300 px-2 py-1.5 text-[11px]"
-                            >
-                              <option value="">Remove attribution</option>
-                              {referralPartners.map((p) => (
-                                <option key={p.id} value={p.id}>{p.displayName} ({p.partnerCode})</option>
-                              ))}
-                            </select>
-                            <input
-                              placeholder="Reason (mandatory)"
-                              value={draft.reason}
-                              onChange={(e) =>
-                                setAttributionDraft((d) => ({ ...d, [g.userId]: { ...draft, reason: e.target.value } }))
-                              }
-                              className="w-44 rounded-lg border border-slate-300 px-2 py-1.5 text-[11px]"
-                            />
-                            <button
-                              type="button"
-                              onClick={() => void correctAttribution(g.userId)}
-                              className="rounded-lg bg-[#0F213A] px-3 py-1.5 text-[11px] font-bold text-white"
-                            >
-                              Apply
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
+            <DataTable
+              rows={referralGuardians}
+              columns={attributionCols}
+              getRowKey={(g) => g.userId}
+              searchableText={(g) => `${g.fullName || ""} ${g.userId} ${g.mobile}`}
+              searchPlaceholder="Search guardian or mobile…"
+              emptyMessage="No guardian attributions found."
+            />
           </div>
         </div>
       )}
 
       {tab === "cms" && (
         <div className="grid gap-6 lg:grid-cols-2">
-          <form onSubmit={createCoupon} className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-3">
-            <h3 className="text-base font-bold text-slate-900">Coupon Engine</h3>
-            <div className="grid gap-2 sm:grid-cols-3">
-              <input required placeholder="CODE (e.g. FEST30)" value={couponForm.code} onChange={(e) => setCouponForm({ ...couponForm, code: e.target.value })} className="rounded-xl border border-slate-300 px-3 py-2 text-xs font-bold uppercase" />
-              <select value={couponForm.discountType} onChange={(e) => setCouponForm({ ...couponForm, discountType: e.target.value })} className="rounded-xl border border-slate-300 px-3 py-2 text-xs">
-                <option value="PERCENT">PERCENT</option>
-                <option value="FLAT">FLAT (Paise)</option>
-                <option value="FREE_TEST">FREE_TEST</option>
-              </select>
-              <input type="number" required value={couponForm.value} onChange={(e) => setCouponForm({ ...couponForm, value: Number(e.target.value) })} className="rounded-xl border border-slate-300 px-3 py-2 text-xs" />
+          <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-base font-bold text-slate-900">Coupon Engine</h3>
+              <button type="button" onClick={() => setCouponModal(true)} className="inline-flex items-center gap-1.5 rounded-xl bg-[#0F213A] px-3.5 py-2 text-xs font-bold text-white">
+                <Plus className="h-3.5 w-3.5" /> Create Coupon
+              </button>
             </div>
-            <button type="submit" className="rounded-xl bg-[#0F213A] px-4 py-2 text-xs font-bold text-white">Create Coupon</button>
+            <div className="mt-4">
+              <DataTable
+                rows={data.coupons}
+                columns={couponCols}
+                getRowKey={(c) => c.id}
+                searchableText={(c) => `${c.code} ${c.discountType}`}
+                searchPlaceholder="Search coupons…"
+                emptyMessage="No coupons published yet."
+              />
+            </div>
+          </div>
 
-            <div className="mt-4 space-y-2 border-t border-slate-100 pt-3">
-              {data.coupons.map((c) => (
-                <div key={c.id} className="flex items-center justify-between rounded-xl bg-slate-50 px-3 py-2 text-xs">
-                  <span><strong className="font-mono">{c.code}</strong> · {c.discountType} ({c.value})</span>
-                  <span className="text-slate-500">Used: {c.usedCount}</span>
-                </div>
-              ))}
+          <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-base font-bold text-slate-900">LMS &amp; Training Builder (Audience RBAC)</h3>
+              <button type="button" onClick={() => setCourseModal(true)} className="inline-flex items-center gap-1.5 rounded-xl bg-teal-600 px-3.5 py-2 text-xs font-bold text-white">
+                <Plus className="h-3.5 w-3.5" /> Publish Course
+              </button>
             </div>
-          </form>
+            <div className="mt-4">
+              <DataTable
+                rows={data.courses}
+                columns={courseCols}
+                getRowKey={(c) => c.id}
+                searchableText={(c) => `${c.title} ${c.category} ${c.audience}`}
+                searchPlaceholder="Search courses…"
+                emptyMessage="No courses published yet."
+              />
+            </div>
+          </div>
 
-          <form onSubmit={createCourse} className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-3">
-            <h3 className="text-base font-bold text-slate-900">LMS &amp; Training Builder (Audience RBAC)</h3>
-            <input required placeholder="Course / Training Title" value={courseForm.title} onChange={(e) => setCourseForm({ ...courseForm, title: e.target.value })} className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs" />
-            <div className="grid gap-2 sm:grid-cols-2">
-              <select value={courseForm.audience} onChange={(e) => setCourseForm({ ...courseForm, audience: e.target.value })} className="rounded-xl border border-slate-300 px-3 py-2 text-xs font-bold">
-                <option value="MEMBERS_ONLY">MEMBERS_ONLY</option>
-                <option value="COUNSELLORS_ONLY">COUNSELLORS_ONLY</option>
-                <option value="BOTH">BOTH</option>
-              </select>
-              <input placeholder="Category" value={courseForm.category} onChange={(e) => setCourseForm({ ...courseForm, category: e.target.value })} className="rounded-xl border border-slate-300 px-3 py-2 text-xs" />
+          <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-base font-bold text-slate-900">Career &amp; Counsellor Categories</h3>
+              <button type="button" onClick={() => setCategoryModal(true)} className="inline-flex items-center gap-1.5 rounded-xl bg-[#0F213A] px-3.5 py-2 text-xs font-bold text-white">
+                <Plus className="h-3.5 w-3.5" /> Add Category
+              </button>
             </div>
-            <textarea required rows={2} placeholder="Description" value={courseForm.description} onChange={(e) => setCourseForm({ ...courseForm, description: e.target.value })} className="w-full rounded-xl border border-slate-300 p-2.5 text-xs" />
-            <button type="submit" className="rounded-xl bg-teal-600 px-4 py-2 text-xs font-bold text-white">Publish Course</button>
+            <div className="mt-4">
+              <DataTable
+                rows={data.categories}
+                columns={categoryCols}
+                getRowKey={(c) => c.id}
+                searchableText={(c) => `${c.name} ${c.slug} ${c.active ? "active" : "inactive"}`}
+                searchPlaceholder="Search categories…"
+                emptyMessage="No categories configured."
+              />
+            </div>
+          </div>
 
-            <div className="mt-4 space-y-2 border-t border-slate-100 pt-3">
-              {data.courses.map((c) => (
-                <div key={c.id} className="flex items-center justify-between rounded-xl bg-slate-50 px-3 py-2 text-xs">
-                  <span className="font-semibold text-slate-900">{c.title}</span>
-                  <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-bold text-indigo-700">{c.audience}</span>
-                </div>
-              ))}
-            </div>
-          </form>
-
-          {/* Counsellor Category Management & Assessment Category Mapping (Req 7 & 8) */}
-          <form onSubmit={createCategory} className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-3">
-            <h3 className="text-base font-bold text-slate-900">Career &amp; Counsellor Categories</h3>
-            <div className="grid gap-2 sm:grid-cols-2">
-              <input required placeholder="Category Name (e.g. Law & Policy)" value={catForm.name} onChange={(e) => setCatForm({ ...catForm, name: e.target.value })} className="rounded-xl border border-slate-300 px-3 py-2 text-xs" />
-              <input required placeholder="Description" value={catForm.description} onChange={(e) => setCatForm({ ...catForm, description: e.target.value })} className="rounded-xl border border-slate-300 px-3 py-2 text-xs" />
-            </div>
-            <button type="submit" className="rounded-xl bg-[#0F213A] px-4 py-2 text-xs font-bold text-white">+ Add Category</button>
-            <div className="mt-3 space-y-2 border-t border-slate-100 pt-3">
-              {data.categories.map((cat) => (
-                <div key={cat.id} className="flex items-center justify-between rounded-xl bg-slate-50 px-3 py-2 text-xs">
-                  <span><strong>{cat.name}</strong> · <span className="text-slate-500">{cat.description}</span></span>
-                  <button
-                    type="button"
-                    onClick={() => toggleCategoryActive(cat.id, !cat.active)}
-                    className={`rounded-lg px-2 py-0.5 text-[10px] font-bold ${cat.active ? "bg-emerald-100 text-emerald-800" : "bg-slate-200 text-slate-600"}`}
-                  >
-                    {cat.active ? "Active" : "Inactive"}
-                  </button>
-                </div>
-              ))}
-            </div>
-          </form>
-
-          <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-3">
+          <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
             <h3 className="text-base font-bold text-slate-900">Assessment Category Mapping</h3>
-            <p className="text-xs text-slate-500">Map each assessment to one or more categories so Guardians only see matching counsellors.</p>
-            <div className="space-y-3">
-              {data.tests.map((test) => (
-                <div key={test.id} className="rounded-xl border border-slate-100 bg-slate-50 p-3 text-xs">
-                  <div className="font-bold text-slate-900">{test.title}</div>
-                  <div className="mt-2 flex flex-wrap gap-1.5">
-                    {data.categories.map((cat) => {
-                      const mapped = test.categoryIds?.includes(cat.id);
-                      return (
-                        <button
-                          key={cat.id}
-                          type="button"
-                          onClick={() => toggleTestCategory(test, cat.id)}
-                          className={`rounded-lg px-2 py-0.5 text-[10px] font-bold transition ${
-                            mapped ? "bg-indigo-600 text-white" : "border border-slate-200 bg-white text-slate-500"
-                          }`}
-                        >
-                          {cat.name}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              ))}
-            </div>
+            <p className="mt-1 mb-4 text-xs text-slate-500">Map each assessment to one or more categories so Guardians only see matching counsellors.</p>
+            <DataTable
+              rows={data.tests}
+              columns={testCols}
+              getRowKey={(t) => t.id}
+              searchableText={(t) => `${t.title} ${t.category}`}
+              searchPlaceholder="Search assessments…"
+              emptyMessage="No assessments found."
+            />
           </div>
         </div>
       )}
 
       {tab === "settings" && settingsDraft && (
-        <div className="grid gap-6 lg:grid-cols-2">
-          <form onSubmit={saveSettings} className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-4">
-            <h3 className="text-base font-bold text-slate-900">Global Platform Settings</h3>
+        <div className="space-y-6">
+          <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">Global Platform Settings</h3>
+                <p className="mt-1 text-xs text-slate-500">Settlement day, refund window, TDS rate and family profile limits apply platform-wide.</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSettingsModal(true)}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#0F213A] px-3.5 py-2 text-xs font-bold text-white"
+              >
+                <Pencil className="h-3.5 w-3.5" /> Edit Global Settings
+              </button>
+            </div>
+            <div className="mt-4 grid gap-4 text-xs sm:grid-cols-2 lg:grid-cols-4">
+              <div>
+                <div className="font-bold uppercase tracking-wider text-slate-400">Settlement Day</div>
+                <div className="mt-1 text-sm font-bold text-slate-800">{settingsDraft.settlementDayOfMonth}</div>
+              </div>
+              <div>
+                <div className="font-bold uppercase tracking-wider text-slate-400">Refund Window</div>
+                <div className="mt-1 text-sm font-bold text-slate-800">{settingsDraft.refundWindowDays} days</div>
+              </div>
+              <div>
+                <div className="font-bold uppercase tracking-wider text-slate-400">TDS Rate</div>
+                <div className="mt-1 text-sm font-bold text-slate-800">{settingsDraft.tdsRatePercent}%</div>
+              </div>
+              <div>
+                <div className="font-bold uppercase tracking-wider text-slate-400">Max Family Profiles</div>
+                <div className="mt-1 text-sm font-bold text-slate-800">{settingsDraft.maxProfilesPerAccount}</div>
+              </div>
+            </div>
+          </div>
+
+          <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+            <div className="mb-4 flex items-center gap-2">
+              <Activity className="h-4 w-4 text-teal-600" />
+              <h3 className="text-base font-bold text-slate-900">Immutable Audit Logs</h3>
+            </div>
+            <DataTable
+              rows={data.auditLogs}
+              columns={auditCols}
+              getRowKey={(log) => log.id}
+              searchableText={(log) => `${log.action} ${log.entityType} ${log.entityId} ${log.actorName || ""}`}
+              searchPlaceholder="Filter by action, entity or actor…"
+              emptyMessage="No audit entries recorded."
+            />
+          </div>
+        </div>
+      )}
+
+      {tab === "support" && (
+        <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+          <div className="mb-4">
+            <h3 className="text-base font-bold text-slate-900">Support Management</h3>
+            <p className="mt-1 text-xs text-slate-500">Review Guardian/Counsellor/Partner support tickets, reply, and update status.</p>
+          </div>
+          <DataTable
+            rows={filteredTickets}
+            columns={ticketCols}
+            getRowKey={(t) => t.id}
+            searchableText={(t) => `${t.subject} ${t.message} ${t.userId} ${t.status}`}
+            searchPlaceholder="Search tickets…"
+            emptyMessage="No support tickets found."
+            toolbar={
+              <select
+                value={ticketStatusFilter}
+                onChange={(e) => setTicketStatusFilter(e.target.value)}
+                className="rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-xs font-semibold text-slate-700 outline-none focus:border-teal-500"
+              >
+                <option value="ALL">All statuses</option>
+                <option value="OPEN">Open</option>
+                <option value="IN_PROGRESS">In progress</option>
+                <option value="RESOLVED">Resolved</option>
+              </select>
+            }
+          />
+        </div>
+      )}
+
+      {/* ================= Create / Edit / Action popup modals ================= */}
+
+      <Modal
+        open={commissionRuleModal}
+        onClose={() => setCommissionRuleModal(false)}
+        title="Create Versioned Commission Rule"
+        subtitle="Applies strictly to future orders; past ledger history remains immutable."
+        size="md"
+      >
+        <form onSubmit={createCommissionRule} className="space-y-4">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <select value={ruleForm.scope} onChange={(e) => setRuleForm({ ...ruleForm, scope: e.target.value })} className="rounded-xl border border-slate-300 px-3 py-2 text-xs">
+              <option value="GLOBAL">GLOBAL</option>
+              <option value="TIER">TIER</option>
+              <option value="TEST">TEST</option>
+              <option value="COUNSELLOR">COUNSELLOR</option>
+              <option value="PARTNER">PARTNER</option>
+            </select>
+            <input placeholder="Target Key (e.g. GOLD)" value={ruleForm.targetKey} onChange={(e) => setRuleForm({ ...ruleForm, targetKey: e.target.value })} className="rounded-xl border border-slate-300 px-3 py-2 text-xs" />
+            <input type="number" placeholder="Commission %" value={ruleForm.percent} onChange={(e) => setRuleForm({ ...ruleForm, percent: Number(e.target.value) })} className="rounded-xl border border-slate-300 px-3 py-2 text-xs" />
+          </div>
+          <ModalFooter>
+            <button type="button" onClick={() => setCommissionRuleModal(false)} className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-bold text-slate-700">Cancel</button>
+            <button type="submit" className="rounded-xl bg-[#0F213A] px-4 py-2 text-xs font-bold text-white">Save New Rule Version</button>
+          </ModalFooter>
+        </form>
+      </Modal>
+
+      <Modal
+        open={selectedPayout !== null}
+        onClose={() => setPayoutDecisionId(null)}
+        title="Review Payout Request"
+        subtitle={selectedPayout ? `Gross ${inr(selectedPayout.amountPaise)} · Net ${inr(selectedPayout.netPaise)} after TDS` : undefined}
+        size="sm"
+      >
+        {selectedPayout && (
+          <div className="space-y-4 text-xs">
+            <div className="space-y-2">
+              <div className="flex items-center justify-between"><span className="text-slate-500">Destination</span><span className="font-semibold text-slate-800">{selectedPayout.destination}</span></div>
+              <div className="flex items-center justify-between"><span className="text-slate-500">TDS withheld</span><span className="font-semibold text-slate-800">{inr(selectedPayout.tdsPaise)}</span></div>
+              <div className="flex items-center justify-between"><span className="text-slate-500">Current status</span><span className="font-semibold text-slate-800">{selectedPayout.status}</span></div>
+            </div>
+            <ModalFooter>
+              <button type="button" onClick={() => setPayoutDecisionId(null)} className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-bold text-slate-700">Cancel</button>
+              <button type="button" onClick={() => { void decidePayout(selectedPayout.id, false).then(() => setPayoutDecisionId(null)).catch(() => {}); }} className="rounded-xl border border-red-200 px-4 py-2 text-xs font-bold text-red-600">Reject</button>
+              <button type="button" onClick={() => { void decidePayout(selectedPayout.id, true).then(() => setPayoutDecisionId(null)).catch(() => {}); }} className="rounded-xl bg-teal-600 px-4 py-2 text-xs font-bold text-white">Approve &amp; Execute</button>
+            </ModalFooter>
+          </div>
+        )}
+      </Modal>
+
+      <Modal
+        open={assignModal}
+        onClose={() => setAssignModal(false)}
+        title="Assign a Counsellor"
+        subtitle="Pick a reviewed request, a target counsellor (with optional attendees) and the appointment window."
+        size="lg"
+      >
+        <form onSubmit={assignCounselling} className="space-y-4">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="block">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Request</span>
+              <select
+                value={assignForm.requestId}
+                onChange={async (e) => {
+                  const requestId = e.target.value;
+                  setAssignForm({
+                    requestId,
+                    targetCounsellorId: "",
+                    additionalCounsellorIds: [],
+                    startsAt: "",
+                    endsAt: "",
+                    meetingLink: "",
+                  });
+                  if (requestId) await loadEligibleCounsellors(requestId);
+                  else setEligibleCounsellors([]);
+                }}
+                className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+              >
+                <option value="">Select a request</option>
+                {counsellingRequests
+                  .filter((r) => !["COMPLETED", "CANCELLED", "REJECTED", "ASSIGNED"].includes(r.status))
+                  .map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.memberName || r.profileId} · {r.testSlug || "Counselling"}
+                    </option>
+                  ))}
+              </select>
+            </label>
+            <label className="block">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Target Counsellor</span>
+              <select
+                value={assignForm.targetCounsellorId}
+                onChange={(e) => setAssignForm((f) => ({ ...f, targetCounsellorId: e.target.value }))}
+                disabled={!assignForm.requestId}
+                className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs disabled:bg-slate-100"
+              >
+                <option value="">Select counsellor</option>
+                {eligibleCounsellors.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.displayName}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="block">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Starts At</span>
+              <input
+                type="datetime-local"
+                value={assignForm.startsAt}
+                onChange={(e) => setAssignForm((f) => ({ ...f, startsAt: e.target.value }))}
+                className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+              />
+            </label>
+            <label className="block">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Ends At</span>
+              <input
+                type="datetime-local"
+                value={assignForm.endsAt}
+                onChange={(e) => setAssignForm((f) => ({ ...f, endsAt: e.target.value }))}
+                className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+              />
+            </label>
+          </div>
+          {assignForm.requestId && assignForm.startsAt && assignForm.endsAt && (
+            <button
+              type="button"
+              onClick={async () => {
+                await loadEligibleCounsellors(assignForm.requestId, assignForm.startsAt, assignForm.endsAt);
+                notify("ok", "Availability re-checked for the selected window.");
+              }}
+              className="rounded-xl border border-teal-300 bg-teal-50 px-4 py-2 text-xs font-bold text-teal-800"
+            >
+              Re-check availability for window
+            </button>
+          )}
+          <div>
+            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Additional Counsellors (optional)</span>
+            <div className="mt-1.5 flex flex-wrap gap-2">
+              {eligibleCounsellors.filter((c) => c.id !== assignForm.targetCounsellorId).length === 0 ? (
+                <span className="text-xs text-slate-400">No additional eligible counsellors.</span>
+              ) : (
+                eligibleCounsellors
+                  .filter((c) => c.id !== assignForm.targetCounsellorId)
+                  .map((c) => {
+                    const selected = assignForm.additionalCounsellorIds.includes(c.id);
+                    return (
+                      <button
+                        key={c.id}
+                        type="button"
+                        onClick={() =>
+                          setAssignForm((f) => ({
+                            ...f,
+                            additionalCounsellorIds: selected
+                              ? f.additionalCounsellorIds.filter((id) => id !== c.id)
+                              : [...f.additionalCounsellorIds, c.id],
+                          }))
+                        }
+                        className={`rounded-xl border px-3 py-1.5 text-xs font-bold ${
+                          selected ? "border-teal-400 bg-teal-600 text-white" : "border-slate-200 bg-white text-slate-700"
+                        }`}
+                      >
+                        {c.displayName}
+                      </button>
+                    );
+                  })
+              )}
+            </div>
+          </div>
+          <label className="block">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Meeting Link (optional override)</span>
+            <input
+              type="url"
+              value={assignForm.meetingLink}
+              onChange={(e) => setAssignForm((f) => ({ ...f, meetingLink: e.target.value }))}
+              placeholder="https://meet.google.com/..."
+              className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+            />
+          </label>
+          <ModalFooter>
+            <button type="button" onClick={() => setAssignModal(false)} className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-bold text-slate-700">Cancel</button>
+            <button type="submit" className="rounded-xl bg-[#0F213A] px-5 py-2.5 text-xs font-bold text-white">Assign &amp; Confirm Appointment</button>
+          </ModalFooter>
+        </form>
+      </Modal>
+
+      <Modal
+        open={ccRuleModal}
+        onClose={() => setCcRuleModal(false)}
+        title="New Counselling Commission Rule"
+        subtitle="Creates a new version; existing appointments keep their captured snapshot."
+        size="sm"
+      >
+        <form onSubmit={createCounsellingCommissionRule} className="space-y-4">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="block">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Target (₹)</span>
+              <input type="number" min={0} value={ccRuleForm.targetRupees} onChange={(e) => setCcRuleForm((f) => ({ ...f, targetRupees: Number(e.target.value) }))} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs" />
+            </label>
+            <label className="block">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Per Attendee (₹)</span>
+              <input type="number" min={0} value={ccRuleForm.attendeeRupees} onChange={(e) => setCcRuleForm((f) => ({ ...f, attendeeRupees: Number(e.target.value) }))} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs" />
+            </label>
+          </div>
+          <ModalFooter>
+            <button type="button" onClick={() => setCcRuleModal(false)} className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-bold text-slate-700">Cancel</button>
+            <button type="submit" className="rounded-xl bg-[#0F213A] px-4 py-2 text-xs font-bold text-white">Publish New Version</button>
+          </ModalFooter>
+        </form>
+      </Modal>
+
+      <Modal
+        open={selectedCompletion !== null}
+        onClose={() => setCompletionModalId(null)}
+        title="Review Meeting Completion"
+        subtitle={selectedCompletion ? selectedCompletion.memberName || "Member session" : undefined}
+        size="lg"
+      >
+        {selectedCompletion && (
+          <div className="space-y-4 text-xs">
+            <div className="space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-sm font-bold text-slate-900">{selectedCompletion.memberName || "Member"}</span>
+                {selectedCompletion.memberCode && (
+                  <span className="rounded-full bg-slate-100 px-2 py-0.5 font-mono text-[10px] font-bold text-slate-600">{selectedCompletion.memberCode}</span>
+                )}
+              </div>
+              <p className="text-slate-500">Guardian: {selectedCompletion.guardianName || "—"} · Target: {selectedCompletion.targetCounsellorName || "—"}</p>
+              {selectedCompletion.appointment && (
+                <p className="text-slate-400">Session {new Date(selectedCompletion.appointment.startsAt).toLocaleString("en-IN")}</p>
+              )}
+            </div>
+            {selectedCompletion.commissionSnapshot && (
+              <div className="rounded-xl bg-slate-50 px-3 py-2 text-slate-600">
+                <div className="font-bold text-slate-700">Rule v{selectedCompletion.commissionSnapshot.ruleVersion}</div>
+                <div>Target {inr(selectedCompletion.commissionSnapshot.targetAmountPaise)} · Attendee {inr(selectedCompletion.commissionSnapshot.attendeeAmountPaise)} each</div>
+              </div>
+            )}
+            <div className="text-slate-600">
+              <strong>Attendees selected:</strong>{" "}
+              {selectedCompletion.selectedAttendeeIds.length === 0
+                ? "None (target only)"
+                : selectedCompletion.attendees.map((a) => a.displayName).join(", ")}
+            </div>
+            {selectedCompletion.sessionNotes && (
+              <div className="text-slate-500"><strong>Notes:</strong> {selectedCompletion.sessionNotes}</div>
+            )}
+            <label className="block">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Review note (reason if rejecting)</span>
+              <input
+                placeholder="Review note"
+                value={completionReview[selectedCompletion.id] || ""}
+                onChange={(e) => setCompletionReview((r) => ({ ...r, [selectedCompletion.id]: e.target.value }))}
+                className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+              />
+            </label>
+            <ModalFooter>
+              <button type="button" onClick={() => setCompletionModalId(null)} className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-bold text-slate-700">Cancel</button>
+              <button type="button" onClick={() => { void reviewCompletion(selectedCompletion.id, "REJECT").then(() => setCompletionModalId(null)).catch(() => {}); }} className="rounded-xl border border-red-200 px-4 py-2 text-xs font-bold text-red-600">Reject</button>
+              <button type="button" onClick={() => { void reviewCompletion(selectedCompletion.id, "APPROVE").then(() => setCompletionModalId(null)).catch(() => {}); }} className="rounded-xl bg-teal-600 px-4 py-2 text-xs font-bold text-white">Approve &amp; Credit Commission</button>
+            </ModalFooter>
+          </div>
+        )}
+      </Modal>
+
+      <Modal
+        open={referralRuleModal}
+        onClose={() => setReferralRuleModal(false)}
+        title="Publish Referral Commission Rule"
+        subtitle="Fixed or percentage commission with a documented calculation basis. Each publish creates a new version."
+        size="md"
+      >
+        <form onSubmit={createReferralRule} className="space-y-4">
+          <div className="grid gap-3 sm:grid-cols-3">
+            <label className="block">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Type</span>
+              <select
+                value={referralRuleForm.type}
+                onChange={(e) => setReferralRuleForm((f) => ({ ...f, type: e.target.value as "PERCENT" | "FIXED" }))}
+                className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+              >
+                <option value="PERCENT">Percentage (%)</option>
+                <option value="FIXED">Fixed (₹)</option>
+              </select>
+            </label>
+            <label className="block">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                {referralRuleForm.type === "PERCENT" ? "Percent (%)" : "Amount (₹)"}
+              </span>
+              <input
+                type="number"
+                min={0}
+                value={referralRuleForm.value}
+                onChange={(e) => setReferralRuleForm((f) => ({ ...f, value: Number(e.target.value) }))}
+                className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+              />
+            </label>
+            <label className="block">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Basis</span>
+              <select
+                value={referralRuleForm.basis}
+                onChange={(e) => setReferralRuleForm((f) => ({ ...f, basis: e.target.value as "DISCOUNTED_AMOUNT" | "NET_EXCLUDING_TAX" }))}
+                className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+              >
+                <option value="DISCOUNTED_AMOUNT">Discounted amount (excl. tax)</option>
+                <option value="NET_EXCLUDING_TAX">Net payable (excl. tax)</option>
+              </select>
+            </label>
+          </div>
+          <ModalFooter>
+            <button type="button" onClick={() => setReferralRuleModal(false)} className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-bold text-slate-700">Cancel</button>
+            <button type="submit" className="rounded-xl bg-[#0F213A] px-4 py-2 text-xs font-bold text-white">Publish New Version</button>
+          </ModalFooter>
+        </form>
+      </Modal>
+
+      <Modal
+        open={selectedGuardian !== null}
+        onClose={() => setAttributionModalId(null)}
+        title="Correct Referral Attribution"
+        subtitle={selectedGuardian ? `${selectedGuardian.fullName || selectedGuardian.userId} · ${selectedGuardian.mobile}` : undefined}
+        size="md"
+      >
+        {selectedGuardian && (
+          <div className="space-y-4 text-xs">
+            <div className="flex items-center justify-between">
+              <span className="text-slate-500">Current partner</span>
+              <span className="text-slate-600">
+                {(() => {
+                  const p = referralPartners.find((x) => x.id === selectedGuardian.attributedReferralPartnerId);
+                  return p ? `${p.displayName} (${p.partnerCode})` : "— none —";
+                })()}
+              </span>
+            </div>
+            <label className="block">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">New Referral Partner</span>
+              <select
+                value={(attributionDraft[selectedGuardian.userId] || { partnerId: "", reason: "" }).partnerId}
+                onChange={(e) =>
+                  setAttributionDraft((d) => ({
+                    ...d,
+                    [selectedGuardian.userId]: { ...(d[selectedGuardian.userId] || { partnerId: "", reason: "" }), partnerId: e.target.value },
+                  }))
+                }
+                className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+              >
+                <option value="">Remove attribution</option>
+                {referralPartners.map((p) => (
+                  <option key={p.id} value={p.id}>{p.displayName} ({p.partnerCode})</option>
+                ))}
+              </select>
+            </label>
+            <label className="block">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Reason (mandatory)</span>
+              <input
+                value={(attributionDraft[selectedGuardian.userId] || { partnerId: "", reason: "" }).reason}
+                onChange={(e) =>
+                  setAttributionDraft((d) => ({
+                    ...d,
+                    [selectedGuardian.userId]: { ...(d[selectedGuardian.userId] || { partnerId: "", reason: "" }), reason: e.target.value },
+                  }))
+                }
+                placeholder="Reason recorded in the audit log"
+                className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+              />
+            </label>
+            <ModalFooter>
+              <button type="button" onClick={() => setAttributionModalId(null)} className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-bold text-slate-700">Cancel</button>
+              <button type="button" onClick={() => { void correctAttribution(selectedGuardian.userId).then(() => setAttributionModalId(null)).catch(() => {}); }} className="rounded-xl bg-[#0F213A] px-4 py-2 text-xs font-bold text-white">Apply Correction</button>
+            </ModalFooter>
+          </div>
+        )}
+      </Modal>
+
+      <Modal open={couponModal} onClose={() => setCouponModal(false)} title="Create Coupon" size="md">
+        <form onSubmit={createCoupon} className="space-y-4">
+          <div className="grid gap-2 sm:grid-cols-3">
+            <input required placeholder="CODE (e.g. FEST30)" value={couponForm.code} onChange={(e) => setCouponForm({ ...couponForm, code: e.target.value })} className="rounded-xl border border-slate-300 px-3 py-2 text-xs font-bold uppercase" />
+            <select value={couponForm.discountType} onChange={(e) => setCouponForm({ ...couponForm, discountType: e.target.value })} className="rounded-xl border border-slate-300 px-3 py-2 text-xs">
+              <option value="PERCENT">PERCENT</option>
+              <option value="FLAT">FLAT (Paise)</option>
+              <option value="FREE_TEST">FREE_TEST</option>
+            </select>
+            <input type="number" required value={couponForm.value} onChange={(e) => setCouponForm({ ...couponForm, value: Number(e.target.value) })} className="rounded-xl border border-slate-300 px-3 py-2 text-xs" />
+          </div>
+          <ModalFooter>
+            <button type="button" onClick={() => setCouponModal(false)} className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-bold text-slate-700">Cancel</button>
+            <button type="submit" className="rounded-xl bg-[#0F213A] px-4 py-2 text-xs font-bold text-white">Create Coupon</button>
+          </ModalFooter>
+        </form>
+      </Modal>
+
+      <Modal open={courseModal} onClose={() => setCourseModal(false)} title="Publish Course" subtitle="LMS &amp; training builder with audience RBAC." size="md">
+        <form onSubmit={createCourse} className="space-y-4">
+          <input required placeholder="Course / Training Title" value={courseForm.title} onChange={(e) => setCourseForm({ ...courseForm, title: e.target.value })} className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs" />
+          <div className="grid gap-2 sm:grid-cols-2">
+            <select value={courseForm.audience} onChange={(e) => setCourseForm({ ...courseForm, audience: e.target.value })} className="rounded-xl border border-slate-300 px-3 py-2 text-xs font-bold">
+              <option value="MEMBERS_ONLY">MEMBERS_ONLY</option>
+              <option value="COUNSELLORS_ONLY">COUNSELLORS_ONLY</option>
+              <option value="BOTH">BOTH</option>
+            </select>
+            <input placeholder="Category" value={courseForm.category} onChange={(e) => setCourseForm({ ...courseForm, category: e.target.value })} className="rounded-xl border border-slate-300 px-3 py-2 text-xs" />
+          </div>
+          <textarea required rows={2} placeholder="Description" value={courseForm.description} onChange={(e) => setCourseForm({ ...courseForm, description: e.target.value })} className="w-full rounded-xl border border-slate-300 p-2.5 text-xs" />
+          <ModalFooter>
+            <button type="button" onClick={() => setCourseModal(false)} className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-bold text-slate-700">Cancel</button>
+            <button type="submit" className="rounded-xl bg-teal-600 px-4 py-2 text-xs font-bold text-white">Publish Course</button>
+          </ModalFooter>
+        </form>
+      </Modal>
+
+      <Modal open={categoryModal} onClose={() => setCategoryModal(false)} title="Add Category" size="md">
+        <form onSubmit={createCategory} className="space-y-4">
+          <input required placeholder="Category Name (e.g. Law & Policy)" value={catForm.name} onChange={(e) => setCatForm({ ...catForm, name: e.target.value })} className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs" />
+          <input required placeholder="Description" value={catForm.description} onChange={(e) => setCatForm({ ...catForm, description: e.target.value })} className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs" />
+          <ModalFooter>
+            <button type="button" onClick={() => setCategoryModal(false)} className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-bold text-slate-700">Cancel</button>
+            <button type="submit" className="rounded-xl bg-[#0F213A] px-4 py-2 text-xs font-bold text-white">Add Category</button>
+          </ModalFooter>
+        </form>
+      </Modal>
+
+      <Modal
+        open={selectedTest !== null}
+        onClose={() => setTestMappingModalId(null)}
+        title="Assessment Category Mapping"
+        subtitle={selectedTest ? selectedTest.title : undefined}
+        size="md"
+      >
+        {selectedTest && (
+          <div className="space-y-4">
+            <p className="text-xs text-slate-500">Tap categories to map this assessment so Guardians only see matching counsellors.</p>
+            <div className="flex flex-wrap gap-1.5">
+              {data.categories.map((cat) => {
+                const mapped = selectedTest.categoryIds?.includes(cat.id);
+                return (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    onClick={() => { void toggleTestCategory(selectedTest, cat.id).catch(() => {}); }}
+                    className={`rounded-lg px-2 py-0.5 text-[10px] font-bold transition ${
+                      mapped ? "bg-indigo-600 text-white" : "border border-slate-200 bg-white text-slate-500"
+                    }`}
+                  >
+                    {cat.name}
+                  </button>
+                );
+              })}
+            </div>
+            <ModalFooter>
+              <button type="button" onClick={() => setTestMappingModalId(null)} className="rounded-xl bg-[#0F213A] px-4 py-2 text-xs font-bold text-white">Done</button>
+            </ModalFooter>
+          </div>
+        )}
+      </Modal>
+
+      <Modal open={settingsModal} onClose={() => setSettingsModal(false)} title="Global Platform Settings" subtitle="Changes apply platform-wide." size="md">
+        {settingsDraft && (
+          <form onSubmit={saveSettings} className="space-y-4">
             <div className="grid gap-3 sm:grid-cols-2 text-xs">
               <label className="block">
                 <span className="font-bold text-slate-600">Settlement Day of Month</span>
@@ -1811,97 +2010,112 @@ export default function AdminPortalPage() {
                 <input type="number" value={settingsDraft.maxProfilesPerAccount} onChange={(e) => setSettingsDraft({ ...settingsDraft, maxProfilesPerAccount: Number(e.target.value) })} className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2" />
               </label>
             </div>
-            <button type="submit" className="rounded-xl bg-[#0F213A] px-5 py-2.5 text-xs font-bold text-white">Save Global Settings</button>
+            <ModalFooter>
+              <button type="button" onClick={() => setSettingsModal(false)} className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-bold text-slate-700">Cancel</button>
+              <button type="submit" className="rounded-xl bg-[#0F213A] px-5 py-2.5 text-xs font-bold text-white">Save Global Settings</button>
+            </ModalFooter>
           </form>
+        )}
+      </Modal>
 
-          <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-            <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-              <div className="flex items-center gap-2">
-                <Activity className="h-4 w-4 text-teal-600" />
-                <h3 className="text-base font-bold text-slate-900">Immutable Audit Logs</h3>
-              </div>
-              <input
-                value={auditSearch}
-                onChange={(e) => setAuditSearch(e.target.value)}
-                placeholder="Filter by action, entity or actor"
-                className="w-56 rounded-xl border border-slate-300 px-3 py-2 text-xs"
-              />
+      <Modal
+        open={selectedUser !== null}
+        onClose={() => setUserStatusModalId(null)}
+        title="Change User Status"
+        subtitle={selectedUser ? `${selectedUser.fullName || "Unnamed"} · ${selectedUser.mobile}` : undefined}
+        size="sm"
+      >
+        {selectedUser && (
+          <div className="space-y-4 text-xs">
+            <div className="flex items-center justify-between">
+              <span className="text-slate-500">Current status</span>
+              <span className="font-bold text-slate-800">{selectedUser.status}</span>
             </div>
-            <div className="max-h-80 space-y-2 overflow-y-auto text-xs">
-              {filteredAuditLogs.length === 0 && (
-                <p className="py-3 text-center text-slate-400">No audit entries match your filter.</p>
-              )}
-              {filteredAuditLogs.map((log) => (
-                <div key={log.id} className="rounded-xl border border-slate-100 bg-slate-50 px-3 py-2">
-                  <div className="flex justify-between font-bold text-slate-900">
-                    <span>{log.action}</span>
-                    <span className="font-normal text-slate-400">{fmtDate(log.createdAt)}</span>
-                  </div>
-                  <div className="text-slate-500">
-                    Actor: {log.actorName} · {log.entityType} ({log.entityId})
-                  </div>
-                </div>
-              ))}
-            </div>
+            <p className="text-slate-500">
+              This user will be set to <strong>{selectedUser.status === "ACTIVE" ? "SUSPENDED" : "ACTIVE"}</strong>. The change is audited.
+            </p>
+            <ModalFooter>
+              <button type="button" onClick={() => setUserStatusModalId(null)} className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-bold text-slate-700">Cancel</button>
+              <button type="button" onClick={() => { void toggleUserStatus(selectedUser.id, selectedUser.status).then(() => setUserStatusModalId(null)).catch(() => {}); }} className="rounded-xl bg-[#0F213A] px-4 py-2 text-xs font-bold text-white">
+                {selectedUser.status === "ACTIVE" ? "Suspend User" : "Activate User"}
+              </button>
+            </ModalFooter>
           </div>
-        </div>
-      )}
+        )}
+      </Modal>
 
-      {tab === "support" && (
-        <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-          <div className="flex flex-wrap items-center justify-between gap-3">
+      <Modal
+        open={selectedCounsellor !== null}
+        onClose={() => setCounsellorModalId(null)}
+        title="Edit Counsellor"
+        subtitle={selectedCounsellor ? selectedCounsellor.displayName : undefined}
+        size="md"
+      >
+        {selectedCounsellor && (
+          <div className="space-y-4 text-xs">
+            <div className="space-y-1 text-slate-500">
+              <div>KYC: <strong className="text-slate-700">{selectedCounsellor.kycStatus}</strong> · Status: <strong className="text-slate-700">{selectedCounsellor.onboardingStatus}</strong></div>
+              <div>Tier: <strong className="text-slate-700">{selectedCounsellor.tier} ({selectedCounsellor.tierScore})</strong> · Rating: <strong className="text-slate-700">{selectedCounsellor.averageRating}</strong></div>
+            </div>
             <div>
-              <h3 className="text-base font-bold text-slate-900">Support Management</h3>
-              <p className="mt-1 text-xs text-slate-500">Review Guardian/Counsellor/Partner support tickets, reply, and update status.</p>
-            </div>
-            <select
-              value={ticketStatusFilter}
-              onChange={(e) => setTicketStatusFilter(e.target.value)}
-              className="rounded-xl border border-slate-300 px-3 py-2 text-xs"
-            >
-              <option value="ALL">All statuses</option>
-              <option value="OPEN">Open</option>
-              <option value="IN_PROGRESS">In progress</option>
-              <option value="RESOLVED">Resolved</option>
-            </select>
-          </div>
-          <div className="mt-4 space-y-3">
-            {filteredTickets.length === 0 && (
-              <p className="py-4 text-center text-xs text-slate-400">No support tickets found.</p>
-            )}
-            {filteredTickets.map((t) => (
-              <div key={t.id} className="rounded-xl border border-slate-100 bg-slate-50 p-4 text-xs space-y-2">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="font-bold text-sm text-slate-900">{t.subject}</div>
-                  <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                    t.status === "RESOLVED" ? "bg-emerald-100 text-emerald-800"
-                      : t.status === "IN_PROGRESS" ? "bg-amber-100 text-amber-800"
-                        : "bg-red-100 text-red-700"
-                  }`}>
-                    {t.status}
-                  </span>
-                </div>
-                <p className="text-slate-600">{t.message}</p>
-                <div className="text-[11px] text-slate-400">User: {t.userId} · {fmtDate(t.createdAt)}</div>
-                {t.status !== "RESOLVED" && (
-                  <div className="flex flex-wrap items-center gap-2 pt-1">
-                    <input
-                      value={ticketReply[t.id] || ""}
-                      onChange={(e) => setTicketReply((prev) => ({ ...prev, [t.id]: e.target.value }))}
-                      placeholder="Optional reply to the user"
-                      className="flex-1 min-w-[200px] rounded-xl border border-slate-300 px-3 py-2 text-xs"
-                    />
-                    {t.status === "OPEN" && (
-                      <button type="button" onClick={() => updateTicket(t.id, "IN_PROGRESS")} className="rounded-xl border border-amber-300 bg-white px-3 py-2 font-bold text-amber-700">Mark In Progress</button>
-                    )}
-                    <button type="button" onClick={() => updateTicket(t.id, "RESOLVED")} className="rounded-xl bg-teal-600 px-3 py-2 font-bold text-white">Resolve</button>
-                  </div>
-                )}
+              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Category Mapping</span>
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {data.categories.map((cat) => {
+                  const assigned = selectedCounsellor.categoryIds?.includes(cat.id);
+                  return (
+                    <button
+                      key={cat.id}
+                      type="button"
+                      onClick={() => { void toggleCounsellorCategory(selectedCounsellor, cat.id).catch(() => {}); }}
+                      className={`rounded-lg px-2 py-0.5 text-[10px] font-bold transition ${
+                        assigned ? "bg-teal-600 text-white" : "border border-slate-200 bg-white text-slate-500"
+                      }`}
+                    >
+                      {cat.name}
+                    </button>
+                  );
+                })}
               </div>
-            ))}
+            </div>
+            <ModalFooter>
+              <button type="button" onClick={() => setCounsellorModalId(null)} className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-bold text-slate-700">Close</button>
+              <button type="button" onClick={() => { void updateCounsellor(selectedCounsellor.id, { kycStatus: "VERIFIED", onboardingStatus: "ACTIVE" }).then(() => setCounsellorModalId(null)).catch(() => {}); }} className="rounded-xl bg-[#0F213A] px-4 py-2 text-xs font-bold text-white">Verify KYC &amp; Activate</button>
+            </ModalFooter>
           </div>
-        </div>
-      )}
+        )}
+      </Modal>
+
+      <Modal
+        open={selectedTicket !== null}
+        onClose={() => setTicketModalId(null)}
+        title="Respond to Support Ticket"
+        subtitle={selectedTicket ? selectedTicket.subject : undefined}
+        size="md"
+      >
+        {selectedTicket && (
+          <div className="space-y-4 text-xs">
+            <div className="rounded-xl bg-slate-50 p-3 text-slate-600">{selectedTicket.message}</div>
+            <div className="text-[11px] text-slate-400">User: {selectedTicket.userId} · {fmtDate(selectedTicket.createdAt)}</div>
+            <label className="block">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Reply (optional)</span>
+              <textarea
+                rows={3}
+                value={ticketReply[selectedTicket.id] || ""}
+                onChange={(e) => setTicketReply((prev) => ({ ...prev, [selectedTicket.id]: e.target.value }))}
+                placeholder="Optional reply to the user"
+                className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+              />
+            </label>
+            <ModalFooter>
+              <button type="button" onClick={() => setTicketModalId(null)} className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-bold text-slate-700">Cancel</button>
+              {selectedTicket.status === "OPEN" && (
+                <button type="button" onClick={() => { void updateTicket(selectedTicket.id, "IN_PROGRESS").then(() => setTicketModalId(null)).catch(() => {}); }} className="rounded-xl border border-amber-300 bg-white px-4 py-2 text-xs font-bold text-amber-700">Mark In Progress</button>
+              )}
+              <button type="button" onClick={() => { void updateTicket(selectedTicket.id, "RESOLVED").then(() => setTicketModalId(null)).catch(() => {}); }} className="rounded-xl bg-teal-600 px-4 py-2 text-xs font-bold text-white">Resolve</button>
+            </ModalFooter>
+          </div>
+        )}
+      </Modal>
     </PortalShell>
   );
 }
